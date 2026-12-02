@@ -2,7 +2,7 @@ name: XOF Tier1 diagnostics v2
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-tier1-v2.yml', 'tools/upstream-tier1-compile.sh', 'tools/apply-horizon-tier1.py', 'platform/**', 'tests/**']
+    paths: ['.github/workflows/upstream-tier1-v2.yml', 'tools/upstream-tier1-compile.sh', 'tools/apply-horizon-tier1.py', 'platform/**', 'tests/**', 'tools/upstream-tier-coverage.sh', 'tools/manifests/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,4 +41,36 @@ jobs:
         with:
           name: xof-tier1-diagnostics
           path: tier1-diagnostics/
+          if-no-files-found: warn
+
+  coverage:
+    needs: runner-check
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [tier1, tier0]
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2 headers for platform diagnostics
+        run: dkp-pacman -Syu --noconfirm --needed switch-sdl2
+      - name: Prepare pinned temporary upstream checkout
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/xof-upstream
+          git -C /tmp/xof-upstream init
+          git -C /tmp/xof-upstream remote add origin https://github.com/nillerusr/source-engine.git
+          git -C /tmp/xof-upstream fetch --depth=1 origin 9f9a2053b7a449ec8389c3eeaad693aa113396ec
+          git -C /tmp/xof-upstream checkout --detach FETCH_HEAD
+      - name: Compile complete upstream source manifest
+        shell: bash
+        run: bash tools/upstream-tier-coverage.sh /tmp/xof-upstream "$GITHUB_WORKSPACE/coverage-diagnostics" "${{ matrix.tier }}"
+      - name: Upload diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xof-${{ matrix.tier }}-coverage
+          path: coverage-diagnostics/
           if-no-files-found: warn

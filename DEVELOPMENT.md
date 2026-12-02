@@ -56,3 +56,9 @@ Next batch integrates the actual upstream interface.cpp with an explicit static 
 ## Tier1 fourth compile — run 46977093879
 
 16/20 units compiled, including the actual interface.cpp for the first time. AArch64 source-interface-link passed. Host adapter/registry tests and native module registry build 46977093864 passed. The four failures (commandbuffer, lzss, utlbuffer, utlsymbol) share an invalid explicit specialization storage-class error in utlbuffer.h:121–127. Added Horizon to the existing standards-compatible specialization branch without changing formatting behavior or global Linux defines. Added a two-translation-unit AArch64 format header link regression; compile/link only, not executed. Kept the same 20-unit batch to isolate the fix. Full Tier1, actual subsystem isolation, runtime validation and licensing remain unresolved.
+
+## Tier1 fifth compile — run 46977563271
+
+20/20 AArch64 objects passed; source-interface-link and utlformat-link both passed. Host regression job passed. This is compile/link validation, not runtime validation.
+
+Next: preserve the existing 20-unit and two-link gate unchanged, add independent matrix jobs for the complete upstream non-Windows Waf source lists (Tier1 43 units including LzmaDec.c, Tier0 29 units). POSIX/Linux-selected files are diagnostic candidates, not approved Horizon implementations. Compile all files even on failures, create temporary static archives of successful objects and record member and undefined-symbol lists; no objects, archives or executables retained. Undefined symbols in individual archive members are not necessarily unresolved at final link. SDL2 headers installed for Tier0. No submodule fetch or full Waf invocation yet, so missing external inputs remain visible. This expands compile coverage, not proof of a complete linked engine; new jobs unverified. No hardware test until a useful linked runtime is available.
