@@ -1,0 +1,36 @@
+name: XOF graphics and audio probe
+on:
+  push:
+    branches: [main]
+    paths: ['av-probe/**', '.github/workflows/av-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Switch portlibs
+        run: dkp-pacman -Syu --noconfirm --needed switch-sdl2 switch-mesa
+      - name: Build graphics and audio probe
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$DEVKITPRO/portlibs/switch/bin:$PATH"
+          make -C av-probe REVISION="$GITHUB_SHA"
+          test -s av-probe/xof-av-probe.nro
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h av-probe/xof-av-probe.elf > av-probe/elf-header.txt
+          grep -q AArch64 av-probe/elf-header.txt
+          dkp-pacman -Q > av-probe/packages.txt
+          sha256sum av-probe/xof-av-probe.nro > av-probe/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xof-av-probe
+          path: |
+            av-probe/*.nro
+            av-probe/*.elf
+            av-probe/*.map
+            av-probe/*.txt
+          if-no-files-found: error
