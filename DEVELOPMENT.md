@@ -24,3 +24,11 @@ Upstream: https://github.com/nillerusr/source-engine (Waf, existing ARM/64-bit a
 - This validates basic native services only; no packet exchange, graphics, audio, engine or gameplay validated. Clock settings are not recorded by the probe.
 - Next step: native platform graphics/audio probe and upstream dependency audit. Upstream engine input/permission remains unresolved. No engine code imported.
 
+
+## 2026-12-02 — Native graphics/audio validated and upstream link audit
+
+- Hardware test revision 928fffda2ddc1c8a8e9def6606b3b3a00f309de5: 12 checks passed, zero failures. User saw red/green and heard the tone. Nouveau NV120, GLES 3.2 Mesa 20.1.0-rc3, 1280x720, 363 frames, mean 16.562 ms/max 23.592 ms, 48 kHz stereo S16, successful swap interval request. This is not an engine performance benchmark.
+- Upstream candidate observed at 9f9a2053b7a449ec8389c3eeaad693aa113396ec (master), gitlinks: ivp 47533475e01cbff05fbc3bbe8b4edc485f292cea; lib 86a66ee92d9fda0a09f54a435e850faa7ab5d0fa; thirdparty c5b901ecef515ea068fa8b8a19ca5cd5353905cb. These pins identify a candidate, not an authorized or compiled checkout.
+- Waf declares shared libraries for tier0, filesystem, vphysics, launcher, togles and engine; tier1 is static. Linux shared-object loading cannot simply be reused on Horizon. Tier0 links DL/M/LOG on its non-Windows path, launcher uses steam_api, SDL2, togl, UNWIND, and engine includes SDL2, BZ2, JPEG, ZLIB, OPENAL, CURL and steam_api. IVP/Havok dependencies must be built and verified. Upstream NO_STEAM/stub_steam behavior needs audit, not assumed sufficient.
+- Proposed first link strategy: explicit module-local factory registration into one NRO. Avoid duplicate CreateInterface exports and accidental symbol/global coalescing; this registry is only the dispatch layer. Actual upstream module adaptation, allocator ownership, init/shutdown and ABI validation remain pending. If static linkage proves impractical, reassess native NRO loading.
+- Added independent module registry and host/native test, not actual engine linkage. Next: obtain permitted engine source input, then adapt Waf and tier0/tier1 with real compile/link diagnostics. No engine code has been imported.
