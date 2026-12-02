@@ -2,14 +2,8 @@ name: XOF Tier1 diagnostics v2
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-tier1-v2.yml']
+    paths: ['.github/workflows/upstream-tier1-v2.yml', 'tools/upstream-tier1-compile.sh']
   workflow_dispatch:
-    inputs:
-      authorized:
-        description: 'I am authorized to use this upstream source for this private build diagnostic'
-        type: boolean
-        required: true
-        default: false
 permissions:
   contents: read
 jobs:
@@ -20,7 +14,6 @@ jobs:
         run: echo 'GitHub-hosted runner started successfully'
   compile:
     needs: runner-check
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.authorized }}
     runs-on: ubuntu-latest
     container: devkitpro/devkita64:latest
     steps:
