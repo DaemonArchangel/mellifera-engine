@@ -112,3 +112,29 @@ edit("tier0/platform_posix.cpp",
 edit("tier0/platform_posix.cpp",
      "#if defined OSX\n\treturn true;",
      "#if defined(XOF_HORIZON) || defined OSX\n\treturn true;")
+
+# Use kernel-backed priorities, never interpret opaque pthread_t as a kernel handle.
+edit("tier0/threadtools.cpp",
+     '#include "tier0/platform.h"',
+     '#if defined(XOF_HORIZON)\n#include "horizon_thread_services.hpp"\n#endif\n#include "tier0/platform.h"')
+edit("tier0/threadtools.cpp",
+     "#else\nstatic void* ThreadProcConvert( void *pParam )\n{",
+     "#else\nstatic void* ThreadProcConvert( void *pParam )\n{\n#if defined(XOF_HORIZON)\n    xof::horizon::ThreadScope native_scope;\n#endif")
+edit("public/tier0/threadtools.inl",
+     "// #if defined( POSIX ) || defined( _PS3 )\n\tThreadInit_t *pInit",
+     "#if defined(XOF_HORIZON)\n    xof::horizon::ThreadScope native_scope;\n#endif\n// #if defined( POSIX ) || defined( _PS3 )\n\tThreadInit_t *pInit")
+edit("tier0/threadtools.cpp",
+     "\treturn iPri;\n#else\n\treturn 0;",
+     "\treturn iPri;\n#elif defined(XOF_HORIZON)\n    return xof::horizon::get_priority(reinterpret_cast<void*>(hThread));\n#else\n\treturn 0;")
+edit("tier0/threadtools.cpp",
+     "\treturn retval >= CELL_OK;\n#elif defined(POSIX)\n\tstruct sched_param",
+     "\treturn retval >= CELL_OK;\n#elif defined(XOF_HORIZON)\n    return xof::horizon::set_priority(reinterpret_cast<void*>(hThread), priority);\n#elif defined(POSIX)\n\tstruct sched_param")
+edit("public/tier0/threadtools.inl",
+     "#elif defined(POSIX)\n\tstruct sched_param thread_param;\n\tint policy;",
+     "#elif defined(XOF_HORIZON)\n    return m_threadId ? ThreadGetPriority((ThreadHandle_t)m_threadId) : INT_MIN;\n#elif defined(POSIX)\n\tstruct sched_param thread_param;\n\tint policy;")
+edit("tier0/cpu_usage.cpp",
+     "#ifdef POSIX\n#include <stdlib.h>",
+     "#ifdef POSIX\n#include <stdlib.h>\n#if defined(XOF_HORIZON)\n#include \"horizon_thread_services.hpp\"\n#endif")
+edit("tier0/cpu_usage.cpp",
+     "#ifdef ANDROID\n\treturn 0;",
+     "#if defined(XOF_HORIZON)\n    return xof::horizon::current_core_usage();\n#elif defined(ANDROID)\n\treturn 0;")
