@@ -1,0 +1,10 @@
+basefilesystem.cpp
+packfile.cpp
+filetracker.cpp
+filesystem_async.cpp
+filesystem_stdio.cpp
+../public/kevvaluescompiler.cpp
+../public/zip_utils.cpp
+QueuedLoader.cpp
+../public/tier0/memoverride.cpp
+linux_support.cpp
