@@ -1,4 +1,4 @@
-# XOF Engine — development and handoff
+# Hidden-Engine — development and handoff
 
 ## 2026-12-02 — Engine selection
 
@@ -102,3 +102,9 @@ User log: 19/20 checks. Native main priority 44, worker 59, both relative zero. 
 ## Services probe revision 3 hardware result — 5a5e72a
 
 User log xof-services-probe(2).log: 22/22 PASS, Failures: 0. Both worker threads preserve native priority 59. Mask 0x0ffffffff0000000, ordinary main priority changed 44 -> 45 -> 44, both kernel results zero. CPU samples 19/20 idle, max 0.0001, 8/8 busy, max 1.0000. All atomic, TLS, lifecycle, UTC and module/symbol tests passed. All CI workflows for this revision passed (services 46986720969, registry 46986720838, upstream diagnostics 46986720767). Original XOF platform baseline validated on user's Switch; actual upstream runtime remains untested. New foundation_runtime.cpp adds eight stage-logged real upstream API tests and ephemeral NRO packaging to combined CI; artifacts remain logs only. Explicit authorized local export option, refused in GitHub Actions, documented for devkitPro Bash; Windows shell not yet verified. No upstream rights resolution or distribution. Real Source thread creation and full engine startup remain separate work.
+
+## Project rename and CI revision metadata fix
+
+The owner renamed XOF-Engine to Hidden-Engine (https://github.com/DaemonArchangel/Hidden-Engine) and updated README.md. Historical entries retain original XOF naming, artifact filenames, commit hashes, and test results. Active CI workflow display names, artifact filenames, probe NROs, and SD log directories use hidden-engine-*; existing internal xof namespace and XOF_* compiler defines are intentionally preserved for source compatibility. Authorized local NRO export now accepts HIDDEN_ENGINE_AUTHORIZED_LOCAL_NRO=1 (legacy XOF_AUTHORIZED_LOCAL_NRO remains supported).
+
+Run 46987296315 at 408371f: both complete compilation coverage jobs and the original regression job passed. Combined job stopped during revision lookup with Git exit 128 (dubious ownership in runner checkout mounted inside devkitPro container), before runtime NRO packaging. Use GITHUB_SHA in Actions and git rev-parse HEAD for local use; validate SHA format and retain all actual compile/link checks. No global safe.directory bypass. The new build remains unverified. Existing 22/22 native services hardware result remains valid for the previously tested revision; upstream Source runtime execution remains unverified, and upstream redistribution permissions unresolved.

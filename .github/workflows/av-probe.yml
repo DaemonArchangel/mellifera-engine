@@ -1,4 +1,4 @@
-name: XOF graphics and audio probe
+name: Hidden-Engine graphics and audio probe
 on:
   push:
     branches: [main]
@@ -20,14 +20,14 @@ jobs:
           set -euxo pipefail
           export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$DEVKITPRO/portlibs/switch/bin:$PATH"
           make -C av-probe REVISION="$GITHUB_SHA"
-          test -s av-probe/xof-av-probe.nro
-          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h av-probe/xof-av-probe.elf > av-probe/elf-header.txt
+          test -s av-probe/hidden-engine-av-probe.nro
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h av-probe/hidden-engine-av-probe.elf > av-probe/elf-header.txt
           grep -q AArch64 av-probe/elf-header.txt
           dkp-pacman -Q > av-probe/packages.txt
-          sha256sum av-probe/xof-av-probe.nro > av-probe/sha256.txt
+          sha256sum av-probe/hidden-engine-av-probe.nro > av-probe/sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: xof-av-probe
+          name: hidden-engine-av-probe
           path: |
             av-probe/*.nro
             av-probe/*.elf

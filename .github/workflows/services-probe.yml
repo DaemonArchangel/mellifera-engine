@@ -1,4 +1,4 @@
-name: XOF native services probe
+name: Hidden-Engine native services probe
 on:
   push:
     branches: [main]
@@ -12,10 +12,10 @@ jobs:
     container: devkitpro/devkita64:latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build original XOF services probe
+      - name: Build original Hidden-Engine services probe
         run: make -C services-probe REVISION="$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
-          name: xof-services-probe
-          path: services-probe/xof-services-probe.nro
+          name: hidden-engine-services-probe
+          path: services-probe/hidden-engine-services-probe.nro
           if-no-files-found: error

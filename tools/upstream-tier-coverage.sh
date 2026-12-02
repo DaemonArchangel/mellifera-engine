@@ -8,7 +8,7 @@ case "$mode" in tier0|tier1|combined) ;; *) exit 2;; esac
 base_out="$out"
 local_nro=""
 if [[ $# -gt 3 ]]; then
-  [[ "$mode" == combined && "${XOF_AUTHORIZED_LOCAL_NRO:-0}" == 1 && -z "${GITHUB_ACTIONS:-}" ]] || { echo "Local NRO export requires authorized local use, never CI" >&2; exit 2; }
+  [[ "$mode" == combined && "${HIDDEN_ENGINE_AUTHORIZED_LOCAL_NRO:-${XOF_AUTHORIZED_LOCAL_NRO:-0}}" == 1 && -z "${GITHUB_ACTIONS:-}" ]] || { echo "Local NRO export requires authorized local use, never CI" >&2; exit 2; }
   local_nro="$(realpath -m "$4")"
   [[ "$local_nro" == *.nro ]] || { echo "Expected .nro output path" >&2; exit 2; }
 fi
@@ -74,13 +74,13 @@ else
   support_files=(module_registry source_module_adapter)
 fi
   for support in "${support_files[@]}"; do
-    log="$out/xof-$support.log"
-    if "${prefix}g++" -std=gnu++11 "${flags[@]}" -c "$repo_root/platform/$support.cpp" -o "$tmp/$tier/xof-$support.o" > "$log" 2>&1 &&
-       "${prefix}readelf" -h "$tmp/$tier/xof-$support.o" >> "$log" 2>&1 && grep -q AArch64 "$log"; then
-      printf 'xof-%s\tPASS\n' "$support" >> "$out/summary.tsv"
-      objects+=("$tmp/$tier/xof-$support.o")
+    log="$out/hidden-engine-$support.log"
+    if "${prefix}g++" -std=gnu++11 "${flags[@]}" -c "$repo_root/platform/$support.cpp" -o "$tmp/$tier/hidden-engine-$support.o" > "$log" 2>&1 &&
+       "${prefix}readelf" -h "$tmp/$tier/hidden-engine-$support.o" >> "$log" 2>&1 && grep -q AArch64 "$log"; then
+      printf 'hidden-engine-%s\tPASS\n' "$support" >> "$out/summary.tsv"
+      objects+=("$tmp/$tier/hidden-engine-$support.o")
     else
-      printf 'xof-%s\tFAIL\n' "$support" >> "$out/summary.tsv"
+      printf 'hidden-engine-%s\tFAIL\n' "$support" >> "$out/summary.tsv"
       cat "$log"
       failed=1
     fi
@@ -153,7 +153,15 @@ for check in foundation-smoke full-archive; do
 done
 # Build a real runtime probe and package it in the temporary directory.
 # CI retains logs only; local export is explicitly opt-in and never occurs in CI.
-revision="$(git -C "$repo_root" rev-parse HEAD)"
+# The Actions checkout is owned by the host runner, not the container UID.
+# Use the trusted checkout revision provided by Actions rather than re-opening Git.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  revision="${GITHUB_SHA:?missing Actions checkout revision}"
+else
+  revision="$(git -C "$repo_root" rev-parse HEAD)"
+fi
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid checkout revision" >&2; exit 2; }
+cat "$base_out/link-summary.tsv"
 if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections "$repo_root/tests/foundation_runtime.cpp" \
    -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
    -o "$tmp/foundation-runtime.elf" > "$base_out/foundation-runtime.log" 2>&1 &&

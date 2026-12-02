@@ -1,8 +1,8 @@
 # Native services probe
 
-This NRO contains original XOF portability support code only, not upstream Source engine code. It tests 32/64-bit and pointer atomics, pthread TLS, two workers and 100,000 increments, priority queries and temporary lower-priority adjustment/restoration, worker handle cleanup, current-core CPU sampling, UTC conversion, static symbols and module lifecycle. It does not test actual upstream Tier0/Tier1 runtime behavior.
+This NRO contains original Hidden-Engine portability support code only, not upstream Source engine code. It tests 32/64-bit and pointer atomics, pthread TLS, two workers and 100,000 increments, priority queries and temporary lower-priority adjustment/restoration, worker handle cleanup, current-core CPU sampling, UTC conversion, static symbols and module lifecycle. It does not test actual upstream Tier0/Tier1 runtime behavior.
 
-Download the artifact xof-services-probe from the successful XOF native services probe workflow. Extract xof-services-probe.nro to sdmc:/switch/xof-services-probe/. Launch via full-memory title override, stock clocks. Wait for Failures count, press +, and return sdmc:/switch/xof-services-probe/xof-services-probe.log. Invalid/unavailable CPU telemetry or denied priority changes remain visible failures, not silently masked. No elevated clocks, networking or engine assets required.
+Download the artifact hidden-engine-services-probe from the successful Hidden-Engine native services probe workflow. Extract hidden-engine-services-probe.nro to sdmc:/switch/hidden-engine-services-probe/. Launch via full-memory title override, stock clocks. Wait for Failures count, press +, and return sdmc:/switch/hidden-engine-services-probe/hidden-engine-services-probe.log. Invalid/unavailable CPU telemetry or denied priority changes remain visible failures, not silently masked. No elevated clocks, networking or engine assets required.
 
 Revision 2 checks priority against each thread's captured native baseline and records the raw before/after/restored values and syscall results. A bounded busy interval checks the CPU counter responds to work rather than merely returning valid-range samples.
 
