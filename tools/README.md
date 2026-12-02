@@ -15,3 +15,7 @@ Choose a local output path outside the repository; the script rejects export ins
 ## Private CI hardware testing
 
 The owner requests centralized builds in the private Hidden-Engine repository. On successful combined builds the workflow retains the foundation runtime NRO as the private artifact `hidden-engine-foundation-runtime` for seven days; no local toolchain needed. Export is gated on repository privacy. Extract `hidden-engine-foundation-runtime.nro` into sdmc:/switch/hidden-engine-foundation-runtime/, run at stock clocks via title override, press + after results, and return `hidden-engine-foundation-runtime.log`. Existing local build instructions remain optional. Licensing review is deferred, not resolved; do not publish public release assets.
+
+## Filesystem runtime test
+
+After a successful filesystem-combined job, download the private artifact hidden-engine-filesystem-runtime. Place NRO in sdmc:/switch/hidden-engine-filesystem-runtime/ and launch via title override at stock clocks. Return hidden-engine-filesystem-runtime.log even if a crash occurs. If a crash leaves hidden-engine-fs-fixture.bin in that directory, remove just that generated test fixture before retrying. Synchronous -noasync first; no game assets, no async/VPK claims.

@@ -8,7 +8,7 @@ case "$mode" in tier0|tier1|combined|filesystem-combined) ;; *) exit 2;; esac
 base_out="$out"
 local_nro=""
 if [[ $# -gt 3 ]]; then
-  [[ "$mode" == combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
+  [[ "$mode" == combined || "$mode" == filesystem-combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     [[ "${HIDDEN_ENGINE_PRIVATE_CI:-}" == true ]] || { echo "NRO export requires private CI" >&2; exit 2; }
   else
@@ -184,6 +184,28 @@ if [[ "$mode" == filesystem-combined ]]; then
       failed=1
     fi
   done
+  # The runtime probe uses the real stdio filesystem singleton and CVar factory.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/filesystem_runtime.cpp" -Wl,--start-group "${archives[@]}" \
+      "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/filesystem-runtime.elf" > "$base_out/filesystem-runtime.log" 2>&1 &&
+      elf2nro "$tmp/filesystem-runtime.elf" "$tmp/filesystem-runtime.nro" >> "$base_out/filesystem-runtime.log" 2>&1 &&
+      test -s "$tmp/filesystem-runtime.nro"; then
+    printf 'filesystem-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/filesystem-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'filesystem-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/filesystem-runtime.log"
+    failed=1
+  fi
   cat "$base_out/link-summary.tsv"
   exit "$failed"
 fi
