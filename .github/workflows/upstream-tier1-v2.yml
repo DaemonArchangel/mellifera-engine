@@ -2,7 +2,7 @@ name: XOF Tier1 diagnostics v2
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-tier1-v2.yml', 'tools/upstream-tier1-compile.sh']
+    paths: ['.github/workflows/upstream-tier1-v2.yml', 'tools/upstream-tier1-compile.sh', 'tools/apply-horizon-tier1.py']
   workflow_dispatch:
 permissions:
   contents: read

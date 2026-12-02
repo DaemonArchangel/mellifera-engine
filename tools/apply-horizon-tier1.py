@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Apply narrow Horizon edits to a disposable pinned upstream checkout."""
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+
+def edit(path, old, new):
+    p = root / path
+    text = p.read_text()
+    if text.count(old) != 1:
+        raise SystemExit(f"{path}: expected exactly one matching anchor")
+    p.write_text(text.replace(old, new, 1))
+    print(f"Applied Horizon adaptation: {path}")
+
+# Newlib provides the allocator-size API through malloc.h; validate by compilation/link.
+edit("public/tier0/platform.h",
+     "#if defined(_LINUX) || defined(PLATFORM_BSD)\n\t#define mallocsize",
+     "#if defined(_LINUX) || defined(PLATFORM_BSD) || defined(XOF_HORIZON)\n\t#define mallocsize")
+
+# Return the previous value, with sequentially consistent ordering, matching exchange-add.
+edit("public/tier0/threadtools.h",
+     "#elif defined(POSIX)\n\ninline int64 ThreadInterlockedIncrement64",
+     "#elif defined(POSIX)\n\n#if defined(XOF_HORIZON)\ninline int64 ThreadInterlockedExchangeAdd64(int64 volatile *p, int64 value)\n{\n    return __atomic_fetch_add(p, value, __ATOMIC_SEQ_CST);\n}\n#endif\n\ninline int64 ThreadInterlockedIncrement64")
+
+# Use POSIX nanosleep, preserving interrupted sleeps and avoiding ms-to-us overflow.
+edit("public/tier0/threadtools.h",
+     "        usleep( nMilliseconds * 1000 );",
+     "#if defined(XOF_HORIZON)\n        struct timespec req = { static_cast<time_t>(nMilliseconds / 1000), static_cast<long>(nMilliseconds % 1000) * 1000000L };\n        while (nanosleep(&req, &req) != 0 && errno == EINTR) {}\n#else\n        usleep( nMilliseconds * 1000 );\n#endif")
+
+edit("tier1/NetAdr.cpp",
+     "#include <netinet/in.h> // ntohs()",
+     "#if defined(XOF_HORIZON)\n#include <arpa/inet.h>\n#endif\n#include <netinet/in.h> // ntohs()")
+
+# Leave interface.cpp unchanged: there is no implemented dlfcn-compatible loader yet.
