@@ -1,7 +1,9 @@
 # XOF Engine
 
-Native Horizon OS / AArch64 engine-port infrastructure for Nintendo Switch. The name is inspired by the reversed FOX name from Metal Gear; this project is unrelated to Konami or Kojima Productions.
+Native Horizon OS / AArch64 porting project for Nintendo Switch, targeting nillerusr's Source Engine implementation as the technical upstream: https://github.com/nillerusr/source-engine.
 
-The first target is [Hidden-NX](https://github.com/DaemonArchangel/hidden-nx), based on Hidden: Rebuild. XOF is a development project, not yet a working Source runtime. No proprietary engine code or game assets are included.
+First game target: [Hidden-NX](https://github.com/DaemonArchangel/hidden-nx), based on Hidden: Rebuild. The goal is to adapt the existing engine and retain its Waf build system, not rewrite Source. Stock-clock performance, diagnostics and reproducible builds are core requirements.
 
-See DEVELOPMENT.md for status and hardware test instructions once the platform probe is committed.
+The name is inspired by the reversed FOX name from Metal Gear; this project is unrelated to Konami or Kojima Productions.
+
+Status: feasibility / platform bring-up. No engine source or binaries have been imported; upstream provenance and redistribution permissions remain unresolved. See DEVELOPMENT.md for engineering gates.
