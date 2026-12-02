@@ -1,0 +1,3 @@
+# Upstream compilation diagnostics
+
+The workflow XOF upstream Tier1 compile diagnostics is manual. Run only if authorized to use the pinned upstream engine source. It fetches a temporary checkout at the pinned commit, not a fork or vendored copy. Six actual Tier1 translation units are compiled into temporary AArch64 object files; only compiler logs, architecture inspection and a pass/fail table are retained. No engine code or object files are uploaded. The absence of a Linux macro is deliberate. Expected first-run failures will guide the native platform port. No NRO or hardware test at this stage. This is not full Waf configuration, linking, or a desktop baseline.

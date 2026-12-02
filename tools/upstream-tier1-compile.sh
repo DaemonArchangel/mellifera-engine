@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Compile-only diagnostic for an externally supplied, authorized engine checkout.
+set -euo pipefail
+src="$(realpath "${1:?path to upstream checkout required}")"
+out="$(realpath -m "${2:?output directory required}")"
+pin=9f9a2053b7a449ec8389c3eeaad693aa113396ec
+test "$(git -C "$src" rev-parse HEAD)" = "$pin"
+mkdir -p "$out"
+: "${DEVKITPRO:?DEVKITPRO not set}"
+cxx="$DEVKITPRO/devkitA64/bin/aarch64-none-elf-g++"
+readelf="$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf"
+"$cxx" --version > "$out/compiler.txt"
+git -C "$src" rev-parse HEAD > "$out/revision.txt"
+# Deliberately no LINUX, _LINUX, Android or glibc flags. Horizon is not Linux.
+flags=(-std=c++11 -O0 -g -fsigned-char -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+  -D__SWITCH__ -DXOF_HORIZON=1 -DPOSIX=1 -D_POSIX=1 -DPLATFORM_POSIX=1
+  -DGNUC -DCOMPILER_GCC=1 -DNO_HOOK_MALLOC -DNO_MEMOVERRIDE_NEW_DELETE=1 -DTIER1_STATIC_LIB=1 -DNDEBUG
+  -I"$DEVKITPRO/libnx/include" -I"$src" -I"$src/public" -I"$src/public/tier0" -I"$src/public/tier1" -I"$src/common" -I"$src/tier1")
+files=(bitbuf.cpp byteswap.cpp checksum_crc.cpp checksum_md5.cpp interface.cpp NetAdr.cpp)
+printf 'file\tresult\n' > "$out/summary.tsv"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+failed=0
+for file in "${files[@]}"; do
+  log="$out/${file%.cpp}.log"
+  echo "Compiling tier1/$file"
+  if "$cxx" "${flags[@]}" -c "$src/tier1/$file" -o "$tmp/$file.o" > "$log" 2>&1 &&
+     "$readelf" -h "$tmp/$file.o" >> "$log" 2>&1 &&
+     grep -q 'AArch64' "$log"; then
+    printf '%s\tPASS\n' "$file" >> "$out/summary.tsv"
+  else
+    printf '%s\tFAIL\n' "$file" >> "$out/summary.tsv"
+    failed=1
+    grep -m 8 -E 'error:|fatal error:' "$log" || true
+  fi
+done
+cat "$out/summary.tsv"
+exit "$failed"
