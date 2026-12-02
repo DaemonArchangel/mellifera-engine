@@ -6,8 +6,15 @@ out="$(realpath -m "${2:?diagnostic directory required}")"
 mode="${3:?tier0, tier1 or combined required}"
 case "$mode" in tier0|tier1|combined) ;; *) exit 2;; esac
 base_out="$out"
+local_nro=""
+if [[ $# -gt 3 ]]; then
+  [[ "$mode" == combined && "${XOF_AUTHORIZED_LOCAL_NRO:-0}" == 1 && -z "${GITHUB_ACTIONS:-}" ]] || { echo "Local NRO export requires authorized local use, never CI" >&2; exit 2; }
+  local_nro="$(realpath -m "$4")"
+  [[ "$local_nro" == *.nro ]] || { echo "Expected .nro output path" >&2; exit 2; }
+fi
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 test "$(git -C "$src" rev-parse HEAD)" = 9f9a2053b7a449ec8389c3eeaad693aa113396ec
+git -C "$src" diff --quiet && git -C "$src" diff --cached --quiet || { echo "Use a fresh disposable upstream checkout" >&2; exit 2; }
 mkdir -p "$out"
 python3 "$repo_root/tools/apply-horizon-tier1.py" "$src" > "$out/overlay.txt"
 : "${DEVKITPRO:?DEVKITPRO not set}"
@@ -144,5 +151,24 @@ for check in foundation-smoke full-archive; do
     failed=1
   fi
 done
+# Build a real runtime probe and package it in the temporary directory.
+# CI retains logs only; local export is explicitly opt-in and never occurs in CI.
+revision="$(git -C "$repo_root" rev-parse HEAD)"
+if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections "$repo_root/tests/foundation_runtime.cpp" \
+   -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+   -o "$tmp/foundation-runtime.elf" > "$base_out/foundation-runtime.log" 2>&1 &&
+   elf2nro "$tmp/foundation-runtime.elf" "$tmp/foundation-runtime.nro" >> "$base_out/foundation-runtime.log" 2>&1 &&
+   test -s "$tmp/foundation-runtime.nro"; then
+  printf 'foundation-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    mkdir -p "$(dirname "$local_nro")"
+    cp "$tmp/foundation-runtime.nro" "$local_nro"
+    echo "Local authorized NRO: $local_nro"
+  fi
+else
+  printf 'foundation-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+  tail -n 80 "$base_out/foundation-runtime.log"
+  failed=1
+fi
 cat "$base_out/link-summary.tsv"
 exit "$failed"

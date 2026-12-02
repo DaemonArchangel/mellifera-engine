@@ -1,3 +1,13 @@
-# Upstream compilation diagnostics
+# Upstream compilation and runtime diagnostics
 
-The workflow XOF upstream Tier1 compile diagnostics is manual. Run only if authorized to use the pinned upstream engine source. It fetches a temporary checkout at the pinned commit, not a fork or vendored copy. Six actual Tier1 translation units are compiled into temporary AArch64 object files; only compiler logs, architecture inspection and a pass/fail table are retained. No engine code or object files are uploaded. The absence of a Linux macro is deliberate. Expected first-run failures will guide the native platform port. No NRO or hardware test at this stage. This is not full Waf configuration, linking, or a desktop baseline.
+Use a legally authorized checkout of the pinned upstream revision 9f9a2053b7a449ec8389c3eeaad693aa113396ec. The diagnostic scripts apply narrow adaptations in place; always use a fresh disposable checkout, never your working source tree. CI runs the original 20-unit gate, complete Tier0/Tier1 coverage, combined links and temporary NRO packaging; only logs are uploaded. No upstream binary is distributed.
+
+## Local runtime probe (authorized use only)
+
+Requires devkitPro devkitA64, libnx, switch-sdl2, Python 3, Git and Bash with realpath, and elf2nro on PATH. On Windows use the devkitPro MSYS2 environment; compatibility with that environment is not yet tested. From the XOF repository root, with a fresh authorized pinned checkout at /path/to/source:
+
+```bash
+XOF_AUTHORIZED_LOCAL_NRO=1 bash tools/upstream-tier-coverage.sh /path/to/source ./local-diagnostics combined /path/to/private/xof-foundation-runtime.nro
+```
+
+Choose a local output path outside the repository; the script rejects export inside GitHub Actions and copies only after all link checks succeed. Do not redistribute the resulting binary without permission. The log-only CI packaging gate does not execute the NRO. If authorized to run it, place it at sdmc:/switch/xof-foundation-runtime/xof-foundation-runtime.nro, run through title override at stock clocks, press + after results, and retain xof-foundation-runtime.log in that directory. Each stage is flushed before execution to narrow crashes. Eight tests exercise actual linked upstream atomic APIs, CRC, CUtlBuffer, command line, timer/sleep, UTC, local interfaces and static module lifecycle. Thread creation, full engine initialization and other subsystems are not covered. If no authorized checkout is available, keep using the original XOF services probe instead.
