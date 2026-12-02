@@ -8,7 +8,7 @@
 namespace xof {
 namespace horizon {
 namespace {
-struct Entry { void* identity; Handle handle; };
+struct Entry { void* identity; Handle handle; s32 baseline; };
 Entry workers[128]{};
 Mutex lock{};
 struct Guard {
@@ -16,13 +16,20 @@ struct Guard {
     ~Guard() { mutexUnlock(&lock); }
 };
 void* self() { return reinterpret_cast<void*>(pthread_self()); }
-Handle resolve_locked(void* identity) {
-    if (!identity || identity == self()) return CUR_THREAD_HANDLE;
+struct Target { Handle handle; s32 baseline; };
+Target resolve_locked(void* identity) {
+    const auto current = self();
+    const auto id = identity ? identity : current;
     for (const auto& worker : workers)
-        if (worker.identity == identity) return worker.handle;
-    return INVALID_HANDLE;
+        if (worker.identity && worker.identity == id)
+            return {id == current ? CUR_THREAD_HANDLE : worker.handle, worker.baseline};
+    if (id != current) return {INVALID_HANDLE, 0};
+    // An unregistered current thread (e.g. main) owns its own stable baseline.
+    static thread_local s32 baseline = -1;
+    if (baseline < 0 && R_FAILED(svcGetThreadPriority(&baseline,CUR_THREAD_HANDLE)))
+        return {INVALID_HANDLE,0};
+    return {CUR_THREAD_HANDLE,baseline};
 }
-constexpr int normal_priority = 0x2c;
 float unavailable() { return std::numeric_limits<float>::quiet_NaN(); }
 }
 ThreadScope::ThreadScope() {
@@ -32,7 +39,9 @@ ThreadScope::ThreadScope() {
     for (const auto& worker : workers) if (worker.identity == id) return;
     for (auto& worker : workers) {
         if (!worker.identity) {
-            worker = {id, threadGetCurHandle()};
+            s32 baseline = 0;
+            if (R_FAILED(svcGetThreadPriority(&baseline,CUR_THREAD_HANDLE))) return;
+            worker = {id, threadGetCurHandle(), baseline};
             identity_ = id;
             return;
         }
@@ -46,17 +55,30 @@ ThreadScope::~ThreadScope() {
 }
 int get_priority(void* identity) {
     Guard guard;
-    Handle h = resolve_locked(identity);
+    const auto target = resolve_locked(identity);
     s32 priority = 0;
-    if (h == INVALID_HANDLE || R_FAILED(svcGetThreadPriority(&priority,h))) return INT_MIN;
-    return normal_priority - priority;
+    if (target.handle == INVALID_HANDLE || R_FAILED(svcGetThreadPriority(&priority,target.handle))) return INT_MIN;
+    return target.baseline - priority;
 }
-bool set_priority(void* identity, int priority) {
-    // Keep requests within the Source enum and ordinary application priorities.
+int get_native_priority(void* identity) {
+    Guard guard;
+    const auto target = resolve_locked(identity);
+    s32 priority = 0;
+    if (target.handle == INVALID_HANDLE || R_FAILED(svcGetThreadPriority(&priority,target.handle))) return INT_MIN;
+    return priority;
+}
+bool set_priority(void* identity, int priority, unsigned* kernel_result) {
+    if (kernel_result) *kernel_result = 0xffffffffu; // rejected before syscall
     if (priority < -2 || priority > 2) return false;
     Guard guard;
-    Handle h = resolve_locked(identity);
-    return h != INVALID_HANDLE && R_SUCCEEDED(svcSetThreadPriority(h,normal_priority-priority));
+    const auto target = resolve_locked(identity);
+    if (target.handle == INVALID_HANDLE) return false;
+    const int native = target.baseline-priority;
+    // Never elevate into unusually urgent kernel priorities or beyond valid range.
+    if (native < 0x2a || native > 0x3f) return false;
+    const Result rc = svcSetThreadPriority(target.handle,static_cast<u32>(native));
+    if (kernel_result) *kernel_result = rc;
+    return R_SUCCEEDED(rc);
 }
 float current_core_usage() {
     struct Sample { u64 tick; u64 idle; bool valid; };

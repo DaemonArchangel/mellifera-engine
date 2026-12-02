@@ -12,9 +12,12 @@ public:
 private:
     void* identity_ = nullptr;
 };
-// Source relative priority (-2..2, higher is more urgent), INT_MIN if unavailable.
+// Relative to the thread's captured starting priority, higher is more urgent.
+// INT_MIN on unavailable target; changes restricted to Source -2..2.
 int get_priority(void* identity);
-bool set_priority(void* identity, int priority);
+int get_native_priority(void* identity);
+// Optional raw kernel result; 0xffffffff means rejected before syscall.
+bool set_priority(void* identity, int priority, unsigned* kernel_result = nullptr);
 // Current core busy fraction (0..1), NaN if no valid measurement.
 // Not Linux runnable-task load average or aggregate process utilization.
 float current_core_usage();

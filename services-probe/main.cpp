@@ -69,7 +69,7 @@ unsigned run(FILE* log) {
     int main_priority=h::get_priority(nullptr);
     s32 raw=0;
     check("Kernel priority query",R_SUCCEEDED(svcGetThreadPriority(&raw,CUR_THREAD_HANDLE)) &&
-          main_priority==0x2c-raw);
+          main_priority==0 && h::get_native_priority(nullptr)==raw);
     check("Out-of-range priority rejected",!h::set_priority(nullptr,99));
     bool tls=pthread_key_create(&key,nullptr)==0;
     check("TLS key creation",tls);
@@ -93,14 +93,20 @@ unsigned run(FILE* log) {
         for(int i=0;i<2;++i) lookup &= w[i].priority!=INT_MIN && h::get_priority(reinterpret_cast<void*>(threads[i]))==w[i].priority;
         void* id=reinterpret_cast<void*>(threads[0]);
         int old=h::get_priority(id);
-        // Only lower urgency by one step, and always attempt to restore it.
+        int native_before=h::get_native_priority(id);
+        unsigned set_rc=0xffffffffu, restore_rc=0xffffffffu;
+        int native_after=INT_MIN, native_restored=INT_MIN;
+        // Lower urgency by one step relative to this worker's actual baseline.
         if(old>=-1 && old<=2) {
-            bool set=h::set_priority(id,old-1);
-            bool read=set && h::get_priority(id)==old-1;
-            bool restore=!set || (h::set_priority(id,old) && h::get_priority(id)==old);
-            change=set&&read&&restore;
+            bool set=h::set_priority(id,old-1,&set_rc);
+            native_after=h::get_native_priority(id);
+            bool read=set && h::get_priority(id)==old-1 && native_after==native_before+1;
+            bool restore=!set || h::set_priority(id,old,&restore_rc);
+            native_restored=h::get_native_priority(id);
+            change=set&&read&&restore&&native_restored==native_before&&h::get_priority(id)==old;
         }
-        std::fprintf(log,"main_priority=%d worker_priority=%d\n",main_priority,old);
+        std::fprintf(log,"main_relative=%d main_native=%d worker_relative=%d worker_native=%d\n",main_priority,raw,old,native_before);
+        std::fprintf(log,"priority_set_rc=0x%08x native_after=%d restore_rc=0x%08x native_restored=%d\n",set_rc,native_after,restore_rc,native_restored);
     }
     check("Worker kernel handle resolution",lookup);
     check("Worker priority lower and restore",change);
@@ -122,6 +128,24 @@ unsigned run(FILE* log) {
     }
     std::fprintf(log,"cpu_samples_valid=%u/20 min=%.4f max=%.4f\n",valid,min,max);
     check("Current-core idle-tick telemetry",valid>0);
+    unsigned busy_valid=0; float busy_max=0;
+    for(int i=0;i<8;++i) {
+        // Establish a fresh interval, then occupy the calling core for 50 ms.
+        (void)h::current_core_usage();
+        const u32 core=svcGetCurrentProcessorNumber();
+        const u64 start=armGetSystemTick();
+        while(armGetSystemTick()-start<armGetSystemTickFreq()/20) {
+            __asm__ __volatile__("" ::: "memory");
+        }
+        float usage=h::current_core_usage();
+        if(core==svcGetCurrentProcessorNumber() && std::isfinite(usage) && usage>=0 && usage<=1) {
+            ++busy_valid;
+            if(usage>busy_max) busy_max=usage;
+        }
+        svcSleepThread(50000000);
+    }
+    std::fprintf(log,"cpu_busy_valid=%u/8 busy_max=%.4f idle_max=%.4f\n",busy_valid,busy_max,max);
+    check("CPU telemetry responds to busy interval",valid>0 && busy_valid>0 && busy_max>0.5f && busy_max>min+0.2f);
     std::tm utc{};utc.tm_year=100;utc.tm_mon=1;utc.tm_mday=29;
     check("Leap-day UTC conversion",xof::utc_time(&utc)==951782400 && utc.tm_yday==59 && utc.tm_wday==2);
     namespace s=xof::static_symbols;
