@@ -32,4 +32,9 @@ edit("tier1/NetAdr.cpp",
      "#include <netinet/in.h> // ntohs()",
      "#if defined(XOF_HORIZON)\n#include <arpa/inet.h>\n#endif\n#include <netinet/in.h> // ntohs()")
 
+# Horizon newlib does not declare the GNU combined sincosf extension.
+edit("public/mathlib/mathlib.h",
+     "#elif defined( POSIX )\n\tsincosf(radians, sine, cosine);",
+     "#elif defined(XOF_HORIZON)\n    *sine = sinf(radians);\n    *cosine = cosf(radians);\n#elif defined( POSIX )\n\tsincosf(radians, sine, cosine);")
+
 # Leave interface.cpp unchanged: there is no implemented dlfcn-compatible loader yet.

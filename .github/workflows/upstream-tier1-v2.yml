@@ -2,7 +2,7 @@ name: XOF Tier1 diagnostics v2
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-tier1-v2.yml', 'tools/upstream-tier1-compile.sh', 'tools/apply-horizon-tier1.py']
+    paths: ['.github/workflows/upstream-tier1-v2.yml', 'tools/upstream-tier1-compile.sh', 'tools/apply-horizon-tier1.py', 'platform/**', 'tests/module_handles.cpp']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,8 +10,11 @@ jobs:
   runner-check:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify runner scheduling
-        run: echo 'GitHub-hosted runner started successfully'
+      - uses: actions/checkout@v4
+      - name: Verify runner scheduling and static module handles
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror platform/module_registry.cpp tests/module_handles.cpp -o /tmp/xof-module-handles
+          /tmp/xof-module-handles
   compile:
     needs: runner-check
     runs-on: ubuntu-latest

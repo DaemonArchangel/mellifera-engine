@@ -11,10 +11,20 @@ enum class LookupResult { ok, invalid, missing_module, rejected };
 // Synchronization/lifetime policy belongs to the eventual engine integration.
 class Registry {
 public:
+    // Stable opaque handles refer to registry entries, not executable mappings.
+    // Registration and load/unload are single-threaded; a loaded handle remains
+    // valid until its last release. Registered code stays resident permanently.
+    using Handle = const void*;
+    Handle acquire(const char* module, bool no_load = false);
+    bool release(Handle handle);
+    Factory factory(Handle handle) const;
+    Registry() = default;
+    Registry(const Registry&) = delete;
+    Registry& operator=(const Registry&) = delete;
     RegisterResult add(const char* module, Factory factory);
     LookupResult find(const char* module, const char* version, void*& result, int& factory_status) const;
 private:
-    struct Entry { const char* name; Factory factory; };
+    struct Entry { const char* name; Factory factory; std::size_t refs; };
     Entry entries_[32]{};
     std::size_t count_ = 0;
 };
