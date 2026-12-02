@@ -50,13 +50,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tier: [tier1, tier0]
+        tier: [tier1, tier0, combined]
     runs-on: ubuntu-latest
     container: devkitpro/devkita64:latest
     steps:
       - uses: actions/checkout@v4
       - name: Install SDL2 headers for platform diagnostics
-        if: matrix.tier == 'tier0'
+        if: matrix.tier != 'tier1'
         run: |
           if [ ! -f "$DEVKITPRO/portlibs/switch/include/SDL2/SDL.h" ]; then
             dkp-pacman -Syu --noconfirm --needed switch-sdl2

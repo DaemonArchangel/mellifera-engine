@@ -3,8 +3,9 @@
 set -euo pipefail
 src="$(realpath "${1:?upstream checkout required}")"
 out="$(realpath -m "${2:?diagnostic directory required}")"
-tier="${3:?tier0 or tier1 required}"
-case "$tier" in tier0|tier1) ;; *) exit 2;; esac
+mode="${3:?tier0, tier1 or combined required}"
+case "$mode" in tier0|tier1|combined) ;; *) exit 2;; esac
+base_out="$out"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 test "$(git -C "$src" rev-parse HEAD)" = 9f9a2053b7a449ec8389c3eeaad693aa113396ec
 mkdir -p "$out"
@@ -15,6 +16,13 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 "${prefix}g++" --version > "$out/compiler.txt"
 git -C "$src" rev-parse HEAD > "$out/revision.txt"
+compile_tier() (
+  tier="$1"
+  out="$2"
+  mkdir -p "$out" "$tmp/$tier"
+  if [[ "$out" != "$base_out" ]]; then
+    cp "$base_out/compiler.txt" "$base_out/revision.txt" "$base_out/overlay.txt" "$out/"
+  fi
 flags=(-O0 -g -fsigned-char -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
   -ffunction-sections -fdata-sections -D__SWITCH__ -DXOF_HORIZON=1 -DPOSIX=1 -D_POSIX=1
   -DPLATFORM_POSIX=1 -DGNUC -DCOMPILER_GCC=1 -DNO_HOOK_MALLOC -DNO_MEMOVERRIDE_NEW_DELETE=1 -DNDEBUG
@@ -35,7 +43,7 @@ while IFS= read -r file; do
   [[ -n "$file" ]] || continue
   name="${file##*/}"
   log="$out/$name.log"
-  obj="$tmp/$name.o"
+  obj="$tmp/$tier/$name.o"
   if [[ "$file" == *.c ]]; then compiler="${prefix}gcc"; standard=-std=gnu11; else compiler="${prefix}g++"; standard=-std=gnu++11; fi
   extra=()
   if [[ "$tier/$file" == tier0/assert_dialog.cpp ]]; then
@@ -54,19 +62,22 @@ while IFS= read -r file; do
 done < "$repo_root/tools/manifests/$tier.txt"
 # Build the original portability support objects separately, for diagnostic linkage.
 if [[ "$tier" == tier0 ]]; then
-  for support in static_symbols utc_time horizon_thread_services; do
+  support_files=(static_symbols utc_time horizon_thread_services)
+else
+  support_files=(module_registry source_module_adapter)
+fi
+  for support in "${support_files[@]}"; do
     log="$out/xof-$support.log"
-    if "${prefix}g++" -std=gnu++11 "${flags[@]}" -c "$repo_root/platform/$support.cpp" -o "$tmp/xof-$support.o" > "$log" 2>&1 &&
-       "${prefix}readelf" -h "$tmp/xof-$support.o" >> "$log" 2>&1 && grep -q AArch64 "$log"; then
+    if "${prefix}g++" -std=gnu++11 "${flags[@]}" -c "$repo_root/platform/$support.cpp" -o "$tmp/$tier/xof-$support.o" > "$log" 2>&1 &&
+       "${prefix}readelf" -h "$tmp/$tier/xof-$support.o" >> "$log" 2>&1 && grep -q AArch64 "$log"; then
       printf 'xof-%s\tPASS\n' "$support" >> "$out/summary.tsv"
-      objects+=("$tmp/xof-$support.o")
+      objects+=("$tmp/$tier/xof-$support.o")
     else
       printf 'xof-%s\tFAIL\n' "$support" >> "$out/summary.tsv"
       cat "$log"
       failed=1
     fi
   done
-fi
 # Even a partial archive is useful for symbol diagnostics; never call it a complete library.
 if (( ${#objects[@]} )); then
   "${prefix}ar" rcs "$tmp/lib$tier.a" "${objects[@]}"
@@ -77,4 +88,61 @@ else
   printf 'archive\tBLOCKED\n' >> "$out/summary.tsv"
 fi
 cat "$out/summary.tsv"
+exit "$failed"
+)
+
+if [[ "$mode" != combined ]]; then
+  compile_tier "$mode" "$base_out"
+  exit $?
+fi
+
+failed=0
+compile_tier tier0 "$base_out/tier0" || failed=1
+compile_tier tier1 "$base_out/tier1" || failed=1
+printf 'check\tresult\n' > "$base_out/link-summary.tsv"
+if (( failed )); then
+  printf 'combined-link\tBLOCKED (compile failure)\n' >> "$base_out/link-summary.tsv"
+  exit 1
+fi
+
+# Relocatable whole-archive link resolves internal cross-library dependencies and
+# surfaces duplicate strong definitions without pretending external symbols are resolved.
+if "${prefix}ld" -r -o "$tmp/combined.o" --whole-archive "$tmp/libtier0.a" "$tmp/libtier1.a" --no-whole-archive > "$base_out/relocatable-link.log" 2>&1; then
+  "${prefix}nm" -u -C "$tmp/combined.o" > "$base_out/combined-undefined.txt"
+  "${prefix}readelf" -h "$tmp/combined.o" >> "$base_out/relocatable-link.log"
+  printf 'whole-archive-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+else
+  cat "$base_out/relocatable-link.log"
+  printf 'whole-archive-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+  failed=1
+fi
+
+linkflags=(-std=gnu++11 -O0 -g -fsigned-char -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+  -ffunction-sections -fdata-sections -D__SWITCH__ -DXOF_HORIZON=1 -DPOSIX=1 -D_POSIX=1
+  -DPLATFORM_POSIX=1 -DGNUC -DCOMPILER_GCC=1 -DNO_HOOK_MALLOC -DNO_MEMOVERRIDE_NEW_DELETE=1 -DNDEBUG -DTIER1_STATIC_LIB=1
+  -I"$repo_root/platform" -I"$DEVKITPRO/libnx/include" -I"$src/public" -I"$src/public/tier0" -I"$src/public/tier1" -I"$src/common"
+  -specs="$DEVKITPRO/libnx/switch.specs" -L"$DEVKITPRO/libnx/lib" -L"$DEVKITPRO/portlibs/switch/lib")
+sdl=(-lSDL2)
+if command -v pkg-config >/dev/null &&
+   PKG_CONFIG_LIBDIR="$DEVKITPRO/portlibs/switch/lib/pkgconfig" pkg-config --exists sdl2; then
+  read -r -a sdl <<< "$(PKG_CONFIG_LIBDIR="$DEVKITPRO/portlibs/switch/lib/pkgconfig" pkg-config --static --libs sdl2)"
+fi
+# Both attempts use the same archives. No unresolved-symbol suppression or fake stubs.
+for check in foundation-smoke full-archive; do
+  if [[ "$check" == foundation-smoke ]]; then
+    inputs=(-Wl,--gc-sections -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a")
+  else
+    inputs=(-Wl,--start-group -Wl,--whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a" -Wl,--no-whole-archive)
+  fi
+  if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/foundation_link.cpp" "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+     "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+     grep -q AArch64 "$base_out/$check.log"; then
+    printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+  else
+    printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+    tail -n 80 "$base_out/$check.log"
+    failed=1
+  fi
+done
+cat "$base_out/link-summary.tsv"
 exit "$failed"
