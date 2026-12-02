@@ -16,4 +16,11 @@ Upstream: https://github.com/nillerusr/source-engine (Waf, existing ARM/64-bit a
 6. Integrate Hidden: Rebuild client/server, compare SDK interfaces and vtables, validate both roles, bots, camouflage and Beta 4b content. Use legitimately obtained assets externally.
 7. Profile CPU/GPU frame timings and memory on stock clocks; 60 FPS is a goal, not a guarantee.
 
-No engine code, CI build, or hardware test exists yet. Next milestone is an upstream dependency audit and native platform build probe. Keep all technical findings and exact failures recorded here.
+## 2026-12-02 — Native platform probe validated
+
+- Probe and CI: ad9cb21d5ba02d213494928b121efddd10755f94.
+- Initial CI failed at main.c:69: implicit declaration of htonl. Fixed by including arpa/inet.h in 0180fb0ffee39f95d79f2eb052dada9754bd01b7.
+- Owner supplied xof-probe.log for that corrected revision. All eight checks passed: SD log, 64-bit pointers, SD read/write, monotonic clock, pthread create/join, BSD socket initialization (0x00000000), UDP loopback bind, A input. Core failures 0; exit requested; failures 0.
+- This validates basic native services only; no packet exchange, graphics, audio, engine or gameplay validated. Clock settings are not recorded by the probe.
+- Next step: native platform graphics/audio probe and upstream dependency audit. Upstream engine input/permission remains unresolved. No engine code imported.
+
