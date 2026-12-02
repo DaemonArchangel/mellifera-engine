@@ -67,6 +67,13 @@ int get_native_priority(void* identity) {
     if (target.handle == INVALID_HANDLE || R_FAILED(svcGetThreadPriority(&priority,target.handle))) return INT_MIN;
     return priority;
 }
+bool priority_mask(std::uint64_t* mask) {
+    if (!mask) return false;
+    u64 native_mask=0;
+    if (R_FAILED(svcGetInfo(&native_mask,InfoType_PriorityMask,CUR_PROCESS_HANDLE,0))) return false;
+    *mask=native_mask;
+    return true;
+}
 bool set_priority(void* identity, int priority, unsigned* kernel_result) {
     if (kernel_result) *kernel_result = 0xffffffffu; // rejected before syscall
     if (priority < -2 || priority > 2) return false;
@@ -74,8 +81,19 @@ bool set_priority(void* identity, int priority, unsigned* kernel_result) {
     const auto target = resolve_locked(identity);
     if (target.handle == INVALID_HANDLE) return false;
     const int native = target.baseline-priority;
-    // Never elevate into unusually urgent kernel priorities or beyond valid range.
-    if (native < 0x2a || native > 0x3f) return false;
+    s32 current=0;
+    if (R_FAILED(svcGetThreadPriority(&current,target.handle))) return false;
+    // A request to retain the actual priority is already satisfied.
+    if (current == native) { if (kernel_result) *kernel_result=0; return true; }
+    // libnx pthread defaults 0x3b/0x3f are special preemptive priorities.
+    // Preserve this scheduler mode; do not convert them to normal priorities.
+    if (target.baseline == 0x3b || target.baseline == 0x3f) return false;
+    if (native < 0x2a || native >= 0x3b) return false;
+    std::uint64_t mask=0;
+    if (!priority_mask(&mask) || !(mask & (std::uint64_t(1)<<native))) return false;
+    // Ensure the starting priority is also permitted so restoration is possible.
+    if (target.baseline < 0 || target.baseline >= 64 ||
+        !(mask & (std::uint64_t(1)<<target.baseline))) return false;
     const Result rc = svcSetThreadPriority(target.handle,static_cast<u32>(native));
     if (kernel_result) *kernel_result = rc;
     return R_SUCCEEDED(rc);

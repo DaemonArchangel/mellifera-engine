@@ -5,3 +5,5 @@ This NRO contains original XOF portability support code only, not upstream Sourc
 Download the artifact xof-services-probe from the successful XOF native services probe workflow. Extract xof-services-probe.nro to sdmc:/switch/xof-services-probe/. Launch via full-memory title override, stock clocks. Wait for Failures count, press +, and return sdmc:/switch/xof-services-probe/xof-services-probe.log. Invalid/unavailable CPU telemetry or denied priority changes remain visible failures, not silently masked. No elevated clocks, networking or engine assets required.
 
 Revision 2 checks priority against each thread's captured native baseline and records the raw before/after/restored values and syscall results. A bounded busy interval checks the CPU counter responds to work rather than merely returning valid-range samples.
+
+Revision 3 queries the process priority mask and preserves special libnx pthread priorities. Ordinary priority adjustment is tested on the main thread only when the process mask permits a lower priority and restoration. A skipped ordinary priority test is inconclusive, not a pass; return the full log. No privilege or NPDM modifications are needed.

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 namespace xof {
 namespace horizon {
 // Register a live engine worker's pthread identity and kernel handle together.
@@ -16,6 +17,8 @@ private:
 // INT_MIN on unavailable target; changes restricted to Source -2..2.
 int get_priority(void* identity);
 int get_native_priority(void* identity);
+bool priority_mask(std::uint64_t* mask);
+// Preserve libnx special preemptive priorities (0x3b/0x3f).
 // Optional raw kernel result; 0xffffffff means rejected before syscall.
 bool set_priority(void* identity, int priority, unsigned* kernel_result = nullptr);
 // Current core busy fraction (0..1), NaN if no valid measurement.

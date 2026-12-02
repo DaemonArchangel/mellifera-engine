@@ -88,28 +88,55 @@ unsigned run(FILE* log) {
     check("Concurrent atomic increments",both && __atomic_load_n(&count,__ATOMIC_SEQ_CST)==100000);
     check("Thread-local values isolated",both && w[0].tls_ok && w[1].tls_ok && pthread_getspecific(key)==nullptr);
     bool lookup=both;
-    bool change=false;
+    bool preserved=both;
     if(both) {
-        for(int i=0;i<2;++i) lookup &= w[i].priority!=INT_MIN && h::get_priority(reinterpret_cast<void*>(threads[i]))==w[i].priority;
-        void* id=reinterpret_cast<void*>(threads[0]);
-        int old=h::get_priority(id);
-        int native_before=h::get_native_priority(id);
-        unsigned set_rc=0xffffffffu, restore_rc=0xffffffffu;
-        int native_after=INT_MIN, native_restored=INT_MIN;
-        // Lower urgency by one step relative to this worker's actual baseline.
-        if(old>=-1 && old<=2) {
-            bool set=h::set_priority(id,old-1,&set_rc);
-            native_after=h::get_native_priority(id);
-            bool read=set && h::get_priority(id)==old-1 && native_after==native_before+1;
-            bool restore=!set || h::set_priority(id,old,&restore_rc);
-            native_restored=h::get_native_priority(id);
-            change=set&&read&&restore&&native_restored==native_before&&h::get_priority(id)==old;
+        for(int i=0;i<2;++i) {
+            void* id=reinterpret_cast<void*>(threads[i]);
+            lookup &= w[i].priority!=INT_MIN && h::get_priority(id)==w[i].priority;
+            int native=h::get_native_priority(id);
+            unsigned rc=0xffffffffu;
+            if(native==0x3b || native==0x3f) {
+                bool refused=!h::set_priority(id,-1,&rc) && rc==0xffffffffu;
+                bool same=h::get_native_priority(id)==native && h::get_priority(id)==0;
+                preserved &= refused && same && h::set_priority(id,0) && h::get_native_priority(id)==native;
+            } else {
+                // Different libc defaults are not evidence of a special-priority test.
+                preserved=false;
+            }
+            std::fprintf(log,"worker_%d_native=%d special_request_rc=0x%08x\n",i,native,rc);
         }
-        std::fprintf(log,"main_relative=%d main_native=%d worker_relative=%d worker_native=%d\n",main_priority,raw,old,native_before);
-        std::fprintf(log,"priority_set_rc=0x%08x native_after=%d restore_rc=0x%08x native_restored=%d\n",set_rc,native_after,restore_rc,native_restored);
     }
     check("Worker kernel handle resolution",lookup);
-    check("Worker priority lower and restore",change);
+    check("Special pthread priority preserved",preserved);
+    std::uint64_t mask=0;
+    bool have_mask=h::priority_mask(&mask);
+    std::fprintf(log,"priority_mask=0x%016llx main_native=%d\n",static_cast<unsigned long long>(mask),raw);
+    check("Process priority mask query",have_mask);
+    int delta=0;
+    if(have_mask && raw>=0x2a && raw<0x3b && (mask & (std::uint64_t(1)<<raw))) {
+        for(int d=1;d<=2;++d) {
+            if(raw+d<0x3b && (mask & (std::uint64_t(1)<<(raw+d)))) {delta=d;break;}
+        }
+    }
+    if(delta) {
+        unsigned set_rc=0xffffffffu,restore_rc=0xffffffffu;
+        bool set=h::set_priority(nullptr,-delta,&set_rc);
+        int after=h::get_native_priority(nullptr);
+        bool observed=set && after==raw+delta && h::get_priority(nullptr)==-delta;
+        bool restored=!set || h::set_priority(nullptr,0,&restore_rc);
+        int final_native=h::get_native_priority(nullptr);
+        std::fprintf(log,"main_priority_set_rc=0x%08x native_after=%d restore_rc=0x%08x native_restored=%d\n",set_rc,after,restore_rc,final_native);
+        check("Ordinary priority lower and restore",observed && restored && final_native==raw && h::get_priority(nullptr)==0);
+    } else {
+        std::puts("SKIP: No permitted lower ordinary priority");
+        std::fprintf(log,"SKIP: Ordinary priority lower and restore (no permitted candidate)\n");
+        std::fflush(log);
+        // Explicitly report inconclusive, not a pass.
+        if(have_mask) {
+            bool rejected=!h::set_priority(nullptr,-1) && h::get_native_priority(nullptr)==raw;
+            check("Unavailable priority rejected",rejected);
+        }
+    }
     for(int i=0;i<2;++i) if(started[i]) a::exchange(&w[i].stop,1);
     bool joined=both, removed=both;
     for(int i=0;i<2;++i) if(started[i]) {
