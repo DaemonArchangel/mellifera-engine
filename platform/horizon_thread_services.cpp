@@ -60,6 +60,14 @@ int get_priority(void* identity) {
     if (target.handle == INVALID_HANDLE || R_FAILED(svcGetThreadPriority(&priority,target.handle))) return INT_MIN;
     return target.baseline - priority;
 }
+bool is_registered_thread_running(void* identity) {
+    if (!identity) return false;
+    Guard guard;
+    if (identity == self()) return true;
+    for (const auto& worker : workers)
+        if (worker.identity == identity) return true;
+    return false;
+}
 int get_native_priority(void* identity) {
     Guard guard;
     const auto target = resolve_locked(identity);

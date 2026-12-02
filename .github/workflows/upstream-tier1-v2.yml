@@ -74,7 +74,22 @@ jobs:
           git -C /tmp/hidden-engine-upstream checkout --detach FETCH_HEAD
       - name: Compile complete upstream source manifest
         shell: bash
-        run: bash tools/upstream-tier-coverage.sh /tmp/hidden-engine-upstream "$GITHUB_WORKSPACE/coverage-diagnostics" "${{ matrix.tier }}"
+        env:
+          HIDDEN_ENGINE_PRIVATE_CI: ${{ github.event.repository.private }}
+        run: |
+          if [[ "${{ matrix.tier }}" == combined && "$HIDDEN_ENGINE_PRIVATE_CI" == true ]]; then
+            bash tools/upstream-tier-coverage.sh /tmp/hidden-engine-upstream "$GITHUB_WORKSPACE/coverage-diagnostics" combined "$GITHUB_WORKSPACE/private-test/hidden-engine-foundation-runtime.nro"
+          else
+            bash tools/upstream-tier-coverage.sh /tmp/hidden-engine-upstream "$GITHUB_WORKSPACE/coverage-diagnostics" "${{ matrix.tier }}"
+          fi
+      - name: Upload private foundation hardware test
+        if: matrix.tier == 'combined' && github.event.repository.private == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: hidden-engine-foundation-runtime
+          path: private-test/hidden-engine-foundation-runtime.nro
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload diagnostics only
         if: always()
         uses: actions/upload-artifact@v4

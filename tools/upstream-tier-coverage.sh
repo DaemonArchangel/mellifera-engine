@@ -8,7 +8,12 @@ case "$mode" in tier0|tier1|combined|filesystem-combined) ;; *) exit 2;; esac
 base_out="$out"
 local_nro=""
 if [[ $# -gt 3 ]]; then
-  [[ "$mode" == combined && "${HIDDEN_ENGINE_AUTHORIZED_LOCAL_NRO:-${XOF_AUTHORIZED_LOCAL_NRO:-0}}" == 1 && -z "${GITHUB_ACTIONS:-}" ]] || { echo "Local NRO export requires authorized local use, never CI" >&2; exit 2; }
+  [[ "$mode" == combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    [[ "${HIDDEN_ENGINE_PRIVATE_CI:-}" == true ]] || { echo "NRO export requires private CI" >&2; exit 2; }
+  else
+    [[ "${HIDDEN_ENGINE_AUTHORIZED_LOCAL_NRO:-${XOF_AUTHORIZED_LOCAL_NRO:-0}}" == 1 ]] || { echo "Local export requires explicit opt-in" >&2; exit 2; }
+  fi
   local_nro="$(realpath -m "$4")"
   [[ "$local_nro" == *.nro ]] || { echo "Expected .nro output path" >&2; exit 2; }
 fi
@@ -52,6 +57,12 @@ failed=0
 objects=()
 while IFS= read -r file; do
   [[ -n "$file" ]] || continue
+  # In a single executable the shared allocator shim must have exactly one owner.
+  # Independent manifests still compile every original entry.
+  if [[ "$mode" == filesystem-combined && "$tier" == vstdlib && "$file" == ../public/tier0/memoverride.cpp ]]; then
+    printf '%s\tSHARED (filesystem owner)\n' "$file" >> "$out/summary.tsv"
+    continue
+  fi
   name="${file##*/}"
   log="$out/$name.log"
   obj="$tmp/$tier/$name.o"
@@ -159,7 +170,7 @@ if [[ "$mode" == filesystem-combined ]]; then
   fi
   for check in filesystem-smoke filesystem-full-archive; do
     if [[ "$check" == filesystem-smoke ]]; then
-      inputs=(-Wl,--gc-sections "${archives[@]}")
+      inputs=(-Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio "${archives[@]}")
     else
       inputs=(-Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive)
     fi
@@ -195,7 +206,7 @@ for check in foundation-smoke full-archive; do
   fi
 done
 # Build a real runtime probe and package it in the temporary directory.
-# CI retains logs only; local export is explicitly opt-in and never occurs in CI.
+# Export only with explicit output path; CI export is limited to private repository runs.
 # The Actions checkout is owned by the host runner, not the container UID.
 # Use the trusted checkout revision provided by Actions rather than re-opening Git.
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
@@ -214,7 +225,7 @@ if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sect
   if [[ -n "$local_nro" && "$failed" == 0 ]]; then
     mkdir -p "$(dirname "$local_nro")"
     cp "$tmp/foundation-runtime.nro" "$local_nro"
-    echo "Local authorized NRO: $local_nro"
+    echo "Private test NRO: $local_nro"
   fi
 else
   printf 'foundation-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"

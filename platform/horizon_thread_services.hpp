@@ -16,6 +16,8 @@ private:
 // Relative to the thread's captured starting priority, higher is more urgent.
 // INT_MIN on unavailable target; changes restricted to Source -2..2.
 int get_priority(void* identity);
+// Current or registered live engine worker only; foreign threads are not tracked.
+bool is_registered_thread_running(void* identity);
 int get_native_priority(void* identity);
 bool priority_mask(std::uint64_t* mask);
 // Preserve libnx special preemptive priorities (0x3b/0x3f).

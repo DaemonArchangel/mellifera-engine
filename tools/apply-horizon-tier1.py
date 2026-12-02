@@ -154,3 +154,9 @@ edit("tier0/threadtools.cpp",
 edit("public/tier0/threadtools.h",
      "#elif defined(COMPILER_GCC)\n// Prevent compiler reordering across this barrier.",
      "#elif defined(XOF_HORIZON)\n#define ThreadMemoryBarrier() __atomic_thread_fence(__ATOMIC_SEQ_CST)\n#elif defined(COMPILER_GCC)\n// Prevent compiler reordering across this barrier.")
+
+# Horizon has no pthread_kill implementation. Query the live worker registry
+# rather than dereferencing opaque or already freed pthread identities.
+edit("tier0/threadtools.cpp",
+     "#elif defined(POSIX)\n\tint iResult = pthread_kill( OS_TO_PTHREAD(uThreadId), 0 );",
+     "#elif defined(XOF_HORIZON)\n    return xof::horizon::is_registered_thread_running(reinterpret_cast<void*>(static_cast<uintptr_t>(uThreadId)));\n#elif defined(POSIX)\n\tint iResult = pthread_kill( OS_TO_PTHREAD(uThreadId), 0 );")
