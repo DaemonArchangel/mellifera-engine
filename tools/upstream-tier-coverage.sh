@@ -52,6 +52,21 @@ while IFS= read -r file; do
     grep -m 12 -E 'error:|fatal error:' "$log" || true
   fi
 done < "$repo_root/tools/manifests/$tier.txt"
+# Build the original portability support objects separately, for diagnostic linkage.
+if [[ "$tier" == tier0 ]]; then
+  for support in static_symbols utc_time; do
+    log="$out/xof-$support.log"
+    if "${prefix}g++" -std=gnu++11 "${flags[@]}" -c "$repo_root/platform/$support.cpp" -o "$tmp/xof-$support.o" > "$log" 2>&1 &&
+       "${prefix}readelf" -h "$tmp/xof-$support.o" >> "$log" 2>&1 && grep -q AArch64 "$log"; then
+      printf 'xof-%s\tPASS\n' "$support" >> "$out/summary.tsv"
+      objects+=("$tmp/xof-$support.o")
+    else
+      printf 'xof-%s\tFAIL\n' "$support" >> "$out/summary.tsv"
+      cat "$log"
+      failed=1
+    fi
+  done
+fi
 # Even a partial archive is useful for symbol diagnostics; never call it a complete library.
 if (( ${#objects[@]} )); then
   "${prefix}ar" rcs "$tmp/lib$tier.a" "${objects[@]}"

@@ -80,3 +80,35 @@ edit("tier0/assert_dialog.cpp",
 edit("tier0/assert_dialog.cpp",
      "\n\tif( pfnSDLShowMessageBox )",
      "\n#endif // XOF_HORIZON linked SDL2\n\tif( pfnSDLShowMessageBox )")
+
+# Replace Tier0 generic dynamic lookup with the explicit resident symbol registry.
+edit("tier0/dynfunction.cpp",
+     "#elif defined(POSIX)\n#include <dlfcn.h>",
+     "#elif defined(XOF_HORIZON)\n#include \"static_symbols.hpp\"\n#elif defined(POSIX)\n#include <dlfcn.h>")
+# Close the desktop loader guard before the native implementation. Windows retains
+# its original definitions, so explicitly guard the legacy cache as well.
+edit("tier0/dynfunction.cpp", "#if 1\nstatic inline void dbgdynfn",
+     "#if defined(XOF_HORIZON)\nvoid *VoidFnPtrLookup_Tier0(const char *libname, const char *fn, void *fallback)\n{\n    return xof::static_symbols::lookup(libname, fn, fallback);\n}\n#else\n#if 1\nstatic inline void dbgdynfn")
+p = root / "tier0/dynfunction.cpp"
+with p.open("a") as f:
+    f.write("\n#endif // XOF_HORIZON static symbol lookup\n")
+
+# Use native debugger detection and existing logging instead of the unsupported macro.
+edit("public/tier0/platform.h",
+     "#if defined(_WIN32) || defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)\nPLATFORM_INTERFACE bool Plat_IsInDebugSession();",
+     "#if defined(XOF_HORIZON) || defined(_WIN32) || defined(LINUX) || defined(OSX) || defined(PLATFORM_BSD)\nPLATFORM_INTERFACE bool Plat_IsInDebugSession();")
+edit("tier0/platform_posix.cpp",
+     '#include "tier0/platform.h"',
+     '#if defined(XOF_HORIZON)\n#include <switch.h>\n#include "utc_time.hpp"\n#endif\n#include "tier0/platform.h"')
+edit("tier0/platform_posix.cpp",
+     "\treturn timegm( timeptr );",
+     "#if defined(XOF_HORIZON)\n    return xof::utc_time(timeptr);\n#else\n\treturn timegm( timeptr );\n#endif")
+edit("tier0/platform_posix.cpp",
+     "void Plat_DebugString( const char * psz )",
+     "#if defined(XOF_HORIZON)\nbool Plat_IsInDebugSession()\n{\n    u64 attached = 0;\n    return R_SUCCEEDED(svcGetInfo(&attached, InfoType_DebuggerAttached, CUR_PROCESS_HANDLE, 0)) && attached != 0;\n}\n#endif\n\nvoid Plat_DebugString( const char * psz )")
+edit("tier0/platform_posix.cpp",
+     "#if defined( LINUX ) || defined( OSX ) || defined(PLATFORM_BSD)\n\t\treturn false;",
+     "#if defined(XOF_HORIZON)\n        // Process memory is not equivalent to system-wide physical/virtual RAM.\n        // The API explicitly supports an unavailable result.\n        return false;\n#elif defined( LINUX ) || defined( OSX ) || defined(PLATFORM_BSD)\n\t\treturn false;")
+edit("tier0/platform_posix.cpp",
+     "#if defined OSX\n\treturn true;",
+     "#if defined(XOF_HORIZON) || defined OSX\n\treturn true;")

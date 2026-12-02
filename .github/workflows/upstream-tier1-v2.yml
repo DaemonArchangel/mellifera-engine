@@ -17,6 +17,8 @@ jobs:
           /tmp/xof-module-handles
           g++ -std=c++17 -O2 -Wall -Wextra -Werror platform/module_registry.cpp platform/source_module_adapter.cpp tests/source_module_adapter.cpp -o /tmp/xof-source-adapter
           /tmp/xof-source-adapter
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror platform/static_symbols.cpp platform/utc_time.cpp tests/platform_services.cpp -o /tmp/xof-platform-services
+          TZ=America/Sao_Paulo /tmp/xof-platform-services
   compile:
     needs: runner-check
     runs-on: ubuntu-latest
