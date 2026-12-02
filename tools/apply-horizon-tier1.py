@@ -53,3 +53,30 @@ edit("tier1/interface.cpp", "bool Sys_LoadInterface(",
 edit("public/tier1/utlbuffer.h",
      "#if defined( LINUX ) || defined( __clang__ ) || ( defined( _MSC_VER ) && _MSC_VER >= 1900 )\n",
      "#if defined( XOF_HORIZON ) || defined( LINUX ) || defined( __clang__ ) || ( defined( _MSC_VER ) && _MSC_VER >= 1900 )\n")
+
+# The existing non-Windows qsort_s implementation already compiles for AArch64.
+edit("tier1/strtools.cpp",
+     "#if defined( LINUX ) || defined( _PS3 )\nextern \"C\" void qsort_s",
+     "#if defined(XOF_HORIZON) || defined( LINUX ) || defined( _PS3 )\nextern \"C\" void qsort_s")
+
+# Enable the upstream pthread-key TLS implementation, not a process-global substitute.
+edit("public/tier0/threadtools.h",
+     "#if defined(WIN32) || defined(OSX) ||  defined( _PS3 ) || ( defined (_LINUX) ) || defined(PLATFORM_BSD)",
+     "#if defined(XOF_HORIZON) || defined(WIN32) || defined(OSX) ||  defined( _PS3 ) || ( defined (_LINUX) ) || defined(PLATFORM_BSD)")
+edit("tier0/threadtools.cpp",
+     "#if defined( WIN32 ) || defined( _PS3 ) || defined( _OSX ) || defined (_LINUX) || defined(PLATFORM_BSD)",
+     "#if defined(XOF_HORIZON) || defined( WIN32 ) || defined( _PS3 ) || defined( _OSX ) || defined (_LINUX) || defined(PLATFORM_BSD)")
+edit("tier0/threadtools.cpp",
+     "#define OS_TO_PTHREAD(x) (x)",
+     "#if defined(XOF_HORIZON)\n    #define OS_TO_PTHREAD(x) reinterpret_cast<pthread_t>(static_cast<uintptr_t>(x))\n#else\n    #define OS_TO_PTHREAD(x) (x)\n#endif")
+
+# The client build already links SDL2, so use its actual entry point.
+edit("tier0/assert_dialog.cpp",
+     "#if defined( POSIX )\n#include <dlfcn.h>",
+     "#if defined( POSIX ) && !defined(XOF_HORIZON)\n#include <dlfcn.h>")
+edit("tier0/assert_dialog.cpp",
+     "static FUNC_SDL_ShowMessageBox *pfnSDLShowMessageBox = NULL;",
+     "#if defined(XOF_HORIZON)\n    static FUNC_SDL_ShowMessageBox *pfnSDLShowMessageBox = &SDL_ShowMessageBox;\n#else\n    static FUNC_SDL_ShowMessageBox *pfnSDLShowMessageBox = NULL;")
+edit("tier0/assert_dialog.cpp",
+     "\n\tif( pfnSDLShowMessageBox )",
+     "\n#endif // XOF_HORIZON linked SDL2\n\tif( pfnSDLShowMessageBox )")

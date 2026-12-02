@@ -25,6 +25,8 @@ if [[ "$tier" == tier1 ]]; then
   flags+=(-DTIER1_STATIC_LIB=1)
 else
   flags+=(-DTIER0_DLL_EXPORT=1)
+  # Preserve truthful build metadata in Source diagnostic logging.
+  flags+=("-DWAF_CFLAGS=\"${flags[*]}\"" '-DWAF_LDFLAGS="compile-only diagnostic; no executable link flags"')
 fi
 printf 'file\tresult\n' > "$out/summary.tsv"
 failed=0
@@ -35,8 +37,12 @@ while IFS= read -r file; do
   log="$out/$name.log"
   obj="$tmp/$name.o"
   if [[ "$file" == *.c ]]; then compiler="${prefix}gcc"; standard=-std=gnu11; else compiler="${prefix}g++"; standard=-std=gnu++11; fi
+  extra=()
+  if [[ "$tier/$file" == tier0/assert_dialog.cpp ]]; then
+    extra+=(-DUSE_SDL=1 -D_snprintf=snprintf)
+  fi
   echo "Compiling $tier/$file"
-  if "$compiler" "$standard" "${flags[@]}" -c "$src/$tier/$file" -o "$obj" > "$log" 2>&1 &&
+  if "$compiler" "$standard" "${flags[@]}" "${extra[@]}" -c "$src/$tier/$file" -o "$obj" > "$log" 2>&1 &&
     "${prefix}readelf" -h "$obj" >> "$log" 2>&1 && grep -q AArch64 "$log"; then
     printf '%s\tPASS\n' "$file" >> "$out/summary.tsv"
     objects+=("$obj")
