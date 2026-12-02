@@ -21,10 +21,11 @@ public:
     Registry() = default;
     Registry(const Registry&) = delete;
     Registry& operator=(const Registry&) = delete;
-    RegisterResult add(const char* module, Factory factory);
+    RegisterResult add(const char* module, Factory factory, bool debug = false);
+    bool is_debug(Handle handle) const;
     LookupResult find(const char* module, const char* version, void*& result, int& factory_status) const;
 private:
-    struct Entry { const char* name; Factory factory; std::size_t refs; };
+    struct Entry { const char* name; Factory factory; std::size_t refs; bool debug; };
     Entry entries_[32]{};
     std::size_t count_ = 0;
 };

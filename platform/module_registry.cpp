@@ -3,12 +3,12 @@
 #include <limits>
 
 namespace xof {
-RegisterResult Registry::add(const char* module, Factory factory) {
+RegisterResult Registry::add(const char* module, Factory factory, bool debug) {
     if (!module || !*module || !factory) return RegisterResult::invalid;
     for (std::size_t i = 0; i < count_; ++i)
         if (std::strcmp(module, entries_[i].name) == 0) return RegisterResult::duplicate;
     if (count_ == sizeof(entries_) / sizeof(entries_[0])) return RegisterResult::full;
-    entries_[count_++] = {module, factory, 0};
+    entries_[count_++] = {module, factory, 0, debug};
     return RegisterResult::ok;
 }
 
@@ -38,6 +38,12 @@ Factory Registry::factory(Handle handle) const {
     for (std::size_t i = 0; i < count_; ++i)
         if (handle == &entries_[i] && entries_[i].refs) return entries_[i].factory;
     return nullptr;
+}
+
+bool Registry::is_debug(Handle handle) const {
+    for (std::size_t i = 0; i < count_; ++i)
+        if (handle == &entries_[i] && entries_[i].refs) return entries_[i].debug;
+    return false;
 }
 
 LookupResult Registry::find(const char* module, const char* version,

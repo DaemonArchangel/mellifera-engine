@@ -37,4 +37,13 @@ edit("public/mathlib/mathlib.h",
      "#elif defined( POSIX )\n\tsincosf(radians, sine, cosine);",
      "#elif defined(XOF_HORIZON)\n    *sine = sinf(radians);\n    *cosine = cosf(radians);\n#elif defined( POSIX )\n\tsincosf(radians, sine, cosine);")
 
-# Leave interface.cpp unchanged: there is no implemented dlfcn-compatible loader yet.
+# Retain the original desktop loader but select our real static adapter on Horizon.
+edit("tier1/interface.cpp",
+     "#elif POSIX\n#include <dlfcn.h>",
+     "#elif defined(XOF_HORIZON)\n#include \"source_module_adapter.hpp\"\n#elif POSIX\n#include <dlfcn.h>")
+edit("tier1/interface.cpp",
+     "#ifdef POSIX\n// Linux doesn't have this function",
+     "#if defined(XOF_HORIZON)\n#include \"source_interface_horizon.inc\"\n#else\n#ifdef POSIX\n// Linux doesn't have this function")
+edit("tier1/interface.cpp", "bool Sys_LoadInterface(",
+     "#endif // XOF_HORIZON static loader selection\n\nbool Sys_LoadInterface(")
+

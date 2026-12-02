@@ -2,7 +2,7 @@ name: XOF Tier1 diagnostics v2
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-tier1-v2.yml', 'tools/upstream-tier1-compile.sh', 'tools/apply-horizon-tier1.py', 'platform/**', 'tests/module_handles.cpp']
+    paths: ['.github/workflows/upstream-tier1-v2.yml', 'tools/upstream-tier1-compile.sh', 'tools/apply-horizon-tier1.py', 'platform/**', 'tests/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,6 +15,8 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror platform/module_registry.cpp tests/module_handles.cpp -o /tmp/xof-module-handles
           /tmp/xof-module-handles
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror platform/module_registry.cpp platform/source_module_adapter.cpp tests/source_module_adapter.cpp -o /tmp/xof-source-adapter
+          /tmp/xof-source-adapter
   compile:
     needs: runner-check
     runs-on: ubuntu-latest
