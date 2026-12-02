@@ -59,5 +59,18 @@ else
   printf 'source-interface-link\tBLOCKED\n' >> "$out/summary.tsv"
   failed=1
 fi
+# Verify the formatting header is safe across independent translation units.
+log="$out/utlformat-link.log"
+if "$cxx" "${flags[@]}" -specs="$DEVKITPRO/libnx/switch.specs" -Wl,--gc-sections \
+    "$repo_root/tests/utlformat_link_a.cpp" "$repo_root/tests/utlformat_link_b.cpp" \
+    -L"$DEVKITPRO/libnx/lib" -lnx -o "$tmp/utlformat.elf" > "$log" 2>&1 &&
+    "$readelf" -h "$tmp/utlformat.elf" >> "$log" 2>&1 &&
+    grep -q AArch64 "$log"; then
+  printf 'utlformat-link\tPASS\n' >> "$out/summary.tsv"
+else
+  printf 'utlformat-link\tFAIL\n' >> "$out/summary.tsv"
+  tail -n 50 "$log"
+  failed=1
+fi
 cat "$out/summary.tsv"
 exit "$failed"

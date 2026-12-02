@@ -47,3 +47,9 @@ edit("tier1/interface.cpp",
 edit("tier1/interface.cpp", "bool Sys_LoadInterface(",
      "#endif // XOF_HORIZON static loader selection\n\nbool Sys_LoadInterface(")
 
+
+# Select upstream's standards-compatible specialization branch for Horizon GCC.
+# The primary template retains internal linkage; verify multiple TUs can link.
+edit("public/tier1/utlbuffer.h",
+     "#if defined( LINUX ) || defined( __clang__ ) || ( defined( _MSC_VER ) && _MSC_VER >= 1900 )\n",
+     "#if defined( XOF_HORIZON ) || defined( LINUX ) || defined( __clang__ ) || ( defined( _MSC_VER ) && _MSC_VER >= 1900 )\n")
