@@ -1,0 +1,36 @@
+name: XOF native platform probe
+on:
+  push:
+    branches: [main]
+    paths: ['probe/**', '.github/workflows/platform-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native NRO
+        shell: bash
+        run: |
+          set -euxo pipefail
+          export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$PATH"
+          make -C probe REVISION="$GITHUB_SHA"
+          test -s probe/xof-probe.nro
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h probe/xof-probe.elf | tee probe/elf-header.txt
+          grep -q AArch64 probe/elf-header.txt
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc" --version > probe/toolchain.txt
+          sha256sum probe/xof-probe.nro > probe/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xof-probe
+          path: |
+            probe/xof-probe.nro
+            probe/xof-probe.elf
+            probe/xof-probe.map
+            probe/elf-header.txt
+            probe/toolchain.txt
+            probe/sha256.txt
+          if-no-files-found: error

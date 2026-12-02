@@ -1,0 +1,7 @@
+/probe/*.o
+/probe/*.elf
+/probe/*.nro
+/probe/*.map
+/probe/elf-header.txt
+/probe/toolchain.txt
+/probe/sha256.txt
