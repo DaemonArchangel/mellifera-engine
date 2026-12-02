@@ -19,6 +19,8 @@ jobs:
           /tmp/xof-source-adapter
           g++ -std=c++17 -O2 -Wall -Wextra -Werror platform/static_symbols.cpp platform/utc_time.cpp tests/platform_services.cpp -o /tmp/xof-platform-services
           TZ=America/Sao_Paulo /tmp/xof-platform-services
+          g++ -std=c++17 -O2 -pthread -Wall -Wextra -Werror tests/atomic_ops.cpp -o /tmp/xof-atomics
+          /tmp/xof-atomics
   compile:
     needs: runner-check
     runs-on: ubuntu-latest

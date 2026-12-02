@@ -16,6 +16,17 @@ void* factory(const char* name, int* status) {
 }
 }
 int main() {
+    volatile int32 n=4;
+    if (ThreadInterlockedIncrement(&n)!=5 || ThreadInterlockedDecrement(&n)!=4 ||
+        ThreadInterlockedExchange(&n,8)!=4 || ThreadInterlockedExchangeAdd(&n,2)!=8 ||
+        ThreadInterlockedCompareExchange(&n,12,10)!=10 || !ThreadInterlockedAssignIf(&n,0,12)) return 7;
+    volatile int64 wide=0x100000000LL;
+    if (ThreadInterlockedExchange64(&wide,7)!=0x100000000LL ||
+        ThreadInterlockedCompareExchange64(&wide,9,7)!=7) return 8;
+    void* volatile ptr=nullptr;
+    if (ThreadInterlockedExchangePointer(&ptr,&token)!=nullptr ||
+        !ThreadInterlockedAssignPointerIf(&ptr,nullptr,&token)) return 9;
+    ThreadMemoryBarrier();
     if (CRC32_ProcessSingleBuffer("123456789", 9) != 0xcbf43926u) return 1;
     CUtlBuffer buf(0, 64, 0);
     buf.PutInt(0x12345678);

@@ -138,3 +138,19 @@ edit("tier0/cpu_usage.cpp",
 edit("tier0/cpu_usage.cpp",
      "#ifdef ANDROID\n\treturn 0;",
      "#if defined(XOF_HORIZON)\n    return xof::horizon::current_core_usage();\n#elif defined(ANDROID)\n\treturn 0;")
+
+# LP64 GNU long is 64-bit, while Source declares these interlocked operands as int32.
+# Use an explicit fixed-width Horizon implementation for all external atomic primitives.
+edit("tier0/threadtools.cpp",
+     '#include "horizon_thread_services.hpp"',
+     '#include "horizon_thread_services.hpp"\n#include "atomic_ops.hpp"')
+edit("tier0/threadtools.cpp",
+     "#elif defined(GNUC)\n\n#ifdef OSX\n#include <libkern/OSAtomic.h>",
+     "#elif defined(XOF_HORIZON)\n#include \"source_atomics_horizon.inc\"\n#elif defined(GNUC)\n\n#ifdef OSX\n#include <libkern/OSAtomic.h>")
+edit("tier0/threadtools.cpp",
+     "int64 ThreadInterlockedExchange64( int64 volatile *pDest, int64 value )\n{",
+     "int64 ThreadInterlockedExchange64( int64 volatile *pDest, int64 value )\n{\n#if defined(XOF_HORIZON)\n    return xof::atomics::exchange(pDest,value);\n#endif")
+# Compiler-only barriers suitable for x86 are insufficient for ARM's memory model.
+edit("public/tier0/threadtools.h",
+     "#elif defined(COMPILER_GCC)\n// Prevent compiler reordering across this barrier.",
+     "#elif defined(XOF_HORIZON)\n#define ThreadMemoryBarrier() __atomic_thread_fence(__ATOMIC_SEQ_CST)\n#elif defined(COMPILER_GCC)\n// Prevent compiler reordering across this barrier.")
