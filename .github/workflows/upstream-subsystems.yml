@@ -2,7 +2,7 @@ name: Hidden-Engine filesystem and dependency diagnostics
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-subsystems.yml', 'tools/upstream-subsystem-coverage.sh', 'tools/apply-horizon-tier1.py', 'tools/manifests/**', 'platform/**']
+    paths: ['.github/workflows/upstream-subsystems.yml', 'tools/upstream-subsystem-coverage.sh', 'tools/upstream-tier-coverage.sh', 'tests/filesystem_link.cpp', 'tools/apply-horizon-tier1.py', 'tools/manifests/**', 'platform/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,13 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [filesystem, vpklib, tier2, vstdlib]
+        library: [filesystem, vpklib, tier2, vstdlib, filesystem-combined]
     runs-on: ubuntu-latest
     container: devkitpro/devkita64:latest
     steps:
       - uses: actions/checkout@v4
       - name: Ensure SDL2 headers for Tier2
-        if: matrix.library == 'tier2'
+        if: matrix.library == 'tier2' || matrix.library == 'filesystem-combined'
         run: |
           if [ ! -f "$DEVKITPRO/portlibs/switch/include/SDL2/SDL.h" ]; then
             dkp-pacman -Syu --noconfirm --needed switch-sdl2
@@ -33,7 +33,12 @@ jobs:
           git -C /tmp/hidden-engine-upstream checkout --detach FETCH_HEAD
       - name: Compile subsystem
         shell: bash
-        run: bash tools/upstream-subsystem-coverage.sh /tmp/hidden-engine-upstream "$GITHUB_WORKSPACE/subsystem-diagnostics" "${{ matrix.library }}"
+        run: |
+          if [[ "${{ matrix.library }}" == filesystem-combined ]]; then
+            bash tools/upstream-tier-coverage.sh /tmp/hidden-engine-upstream "$GITHUB_WORKSPACE/subsystem-diagnostics" filesystem-combined
+          else
+            bash tools/upstream-subsystem-coverage.sh /tmp/hidden-engine-upstream "$GITHUB_WORKSPACE/subsystem-diagnostics" "${{ matrix.library }}"
+          fi
       - name: Upload diagnostic logs only
         if: always()
         uses: actions/upload-artifact@v4

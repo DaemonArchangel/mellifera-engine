@@ -3,8 +3,8 @@
 set -euo pipefail
 src="$(realpath "${1:?upstream checkout required}")"
 out="$(realpath -m "${2:?diagnostic directory required}")"
-mode="${3:?tier0, tier1 or combined required}"
-case "$mode" in tier0|tier1|combined) ;; *) exit 2;; esac
+mode="${3:?tier0, tier1, combined or filesystem-combined required}"
+case "$mode" in tier0|tier1|combined|filesystem-combined) ;; *) exit 2;; esac
 base_out="$out"
 local_nro=""
 if [[ $# -gt 3 ]]; then
@@ -34,15 +34,19 @@ flags=(-O0 -g -fsigned-char -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=sof
   -ffunction-sections -fdata-sections -D__SWITCH__ -DXOF_HORIZON=1 -DPOSIX=1 -D_POSIX=1
   -DPLATFORM_POSIX=1 -DGNUC -DCOMPILER_GCC=1 -DNO_HOOK_MALLOC -DNO_MEMOVERRIDE_NEW_DELETE=1 -DNDEBUG
   -I"$repo_root/platform" -I"$DEVKITPRO/libnx/include" -I"$src" -I"$src/public"
-  -I"$src/public/tier0" -I"$src/public/tier1" -I"$src/common" -I"$src/$tier"
+  -I"$src/public/tier0" -I"$src/public/tier1" -I"$src/public/tier2" -I"$src/public/vstdlib" -I"$src/common" -I"$src/$tier"
   -I"$DEVKITPRO/portlibs/switch/include" -I"$DEVKITPRO/portlibs/switch/include/SDL2")
-if [[ "$tier" == tier1 ]]; then
+if [[ "$tier" != tier0 ]]; then
   flags+=(-DTIER1_STATIC_LIB=1)
 else
   flags+=(-DTIER0_DLL_EXPORT=1)
   # Preserve truthful build metadata in Source diagnostic logging.
   flags+=("-DWAF_CFLAGS=\"${flags[*]}\"" '-DWAF_LDFLAGS="compile-only diagnostic; no executable link flags"')
 fi
+case "$tier" in
+  filesystem) flags+=(-DFILESYSTEM_STDIO_EXPORTS=1 -DDONT_PROTECT_FILEIO_FUNCTIONS=1 -DSUPPORT_PACKED_STORE=1);;
+  vstdlib) flags+=(-DVSTDLIB_DLL_EXPORT=1);;
+esac
 printf 'file\tresult\n' > "$out/summary.tsv"
 failed=0
 objects=()
@@ -70,8 +74,10 @@ done < "$repo_root/tools/manifests/$tier.txt"
 # Build the original portability support objects separately, for diagnostic linkage.
 if [[ "$tier" == tier0 ]]; then
   support_files=(static_symbols utc_time horizon_thread_services)
-else
+elif [[ "$tier" == tier1 ]]; then
   support_files=(module_registry source_module_adapter)
+else
+  support_files=()
 fi
   for support in "${support_files[@]}"; do
     log="$out/hidden-engine-$support.log"
@@ -98,7 +104,7 @@ cat "$out/summary.tsv"
 exit "$failed"
 )
 
-if [[ "$mode" != combined ]]; then
+if [[ "$mode" != combined && "$mode" != filesystem-combined ]]; then
   compile_tier "$mode" "$base_out"
   exit $?
 fi
@@ -106,6 +112,11 @@ fi
 failed=0
 compile_tier tier0 "$base_out/tier0" || failed=1
 compile_tier tier1 "$base_out/tier1" || failed=1
+if [[ "$mode" == filesystem-combined ]]; then
+  for lib in vpklib tier2 vstdlib filesystem; do
+    compile_tier "$lib" "$base_out/$lib" || failed=1
+  done
+fi
 printf 'check\tresult\n' > "$base_out/link-summary.tsv"
 if (( failed )); then
   printf 'combined-link\tBLOCKED (compile failure)\n' >> "$base_out/link-summary.tsv"
@@ -134,6 +145,38 @@ if command -v pkg-config >/dev/null &&
    PKG_CONFIG_LIBDIR="$DEVKITPRO/portlibs/switch/lib/pkgconfig" pkg-config --exists sdl2; then
   read -r -a sdl <<< "$(PKG_CONFIG_LIBDIR="$DEVKITPRO/portlibs/switch/lib/pkgconfig" pkg-config --static --libs sdl2)"
 fi
+# Filesystem dependency group: preserve the isolated Tier0/Tier1 regression.
+# Strict whole archive audit is separate from selective executable linkage.
+if [[ "$mode" == filesystem-combined ]]; then
+  archives=("$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r -o "$tmp/filesystem-combined.o" --whole-archive "${archives[@]}" --no-whole-archive > "$base_out/filesystem-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/filesystem-combined.o" > "$base_out/filesystem-undefined.txt"
+    printf 'filesystem-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'filesystem-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/filesystem-relocatable.log"
+    failed=1
+  fi
+  for check in filesystem-smoke filesystem-full-archive; do
+    if [[ "$check" == filesystem-smoke ]]; then
+      inputs=(-Wl,--gc-sections "${archives[@]}")
+    else
+      inputs=(-Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive)
+    fi
+    if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/filesystem_link.cpp" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+       "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+       grep -q AArch64 "$base_out/$check.log"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
 # Both attempts use the same archives. No unresolved-symbol suppression or fake stubs.
 for check in foundation-smoke full-archive; do
   if [[ "$check" == foundation-smoke ]]; then
