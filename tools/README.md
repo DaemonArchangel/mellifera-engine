@@ -35,3 +35,7 @@ Download artifact mellifera-engine-bsp-runtime from successful filesystem-combin
 ## MathLib numerical hardware test
 
 After successful math-combined CI, download mellifera-engine-math-runtime. Extract mellifera-engine-math-runtime.nro into sdmc:/switch/mellifera-engine-math-runtime/. Launch via title override at stock clocks; press + and return mellifera-engine-math-runtime.log. The probe tests real scalar initialization, vector/matrix and quaternion operations, trigonometric reference sweep and four-lane SIMD arithmetic (16,384 repeated lane comparisons). Timings are unoptimized diagnostic observations, not a performance benchmark. No game assets needed.
+
+## Physics compilation diagnostics
+
+The physics workflow uses pinned engine and IVP submodule revisions and six independent Waf-derived compile targets: hk_base, hk_math, havana_constraints, ivp_compactbuilder, ivp_physics, vphysics. Logs include literal manifests, compiler flags, per-file results, archive membership and unresolved symbols. No physics NRO yet; archive compilation does not prove linkage or runtime. Existing runtime NRO uploads are unchanged.
