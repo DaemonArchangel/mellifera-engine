@@ -291,11 +291,13 @@ if [[ "$mode" == material-combined ]]; then
   done
   # Two independent executables intentionally avoid duplicate factory registrations.
   # This roots real interface constructors and vtables, not fake dependency stubs.
-  for check in material-factory-link empty-factory-link; do
+  for check in material-factory-link empty-factory-link material-joint-factory-link; do
     if [[ "$check" == material-factory-link ]]; then
       inputs=("${material[@]}"); define=-DMELLIFERA_EMPTY_FACTORY=0
-    else
+    elif [[ "$check" == empty-factory-link ]]; then
       inputs=("${empty[@]}"); define=-DMELLIFERA_EMPTY_FACTORY=1
+    else
+      inputs=("${material[@]}" "${empty[@]}"); define=-DMELLIFERA_EMPTY_FACTORY=2
     fi
     if "${prefix}g++" "${linkflags[@]}" -DDX_TO_GL_ABSTRACTION -DMATHLIB_LIB=1 "$define" -Wl,-u,g_FileSystem_Stdio \
         "$repo_root/tests/material_factory_link.cpp" -Wl,--gc-sections -Wl,--start-group \
