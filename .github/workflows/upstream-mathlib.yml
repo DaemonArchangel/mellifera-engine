@@ -1,0 +1,48 @@
+name: Mellifera Engine math library diagnostics
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/upstream-mathlib.yml', 'tools/upstream-subsystem-coverage.sh', 'tools/upstream-tier-coverage.sh', 'tools/manifests/mathlib.txt', 'tools/apply-horizon-tier1.py', 'tests/mathlib_link.cpp', 'platform/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mathlib:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [mathlib, math-combined]
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure SDL2 dependency for combined Tier0
+        if: matrix.mode == 'math-combined'
+        run: |
+          if [ ! -f "$DEVKITPRO/portlibs/switch/include/SDL2/SDL.h" ]; then
+            dkp-pacman -Syu --noconfirm --needed switch-sdl2
+          fi
+      - name: Prepare pinned temporary checkout
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/mellifera-engine-upstream
+          git -C /tmp/mellifera-engine-upstream init
+          git -C /tmp/mellifera-engine-upstream remote add origin https://github.com/nillerusr/source-engine.git
+          git -C /tmp/mellifera-engine-upstream fetch --depth=1 origin 9f9a2053b7a449ec8389c3eeaad693aa113396ec
+          git -C /tmp/mellifera-engine-upstream checkout --detach FETCH_HEAD
+      - name: Compile and link math library
+        shell: bash
+        run: |
+          if [[ "${{ matrix.mode }}" == math-combined ]]; then
+            bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/math-diagnostics" math-combined
+          else
+            bash tools/upstream-subsystem-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/math-diagnostics" mathlib
+          fi
+      - name: Upload diagnostic logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mellifera-engine-${{ matrix.mode }}-coverage
+          path: math-diagnostics/
+          if-no-files-found: warn

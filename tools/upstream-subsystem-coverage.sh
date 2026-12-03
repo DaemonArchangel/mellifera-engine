@@ -4,7 +4,7 @@ set -euo pipefail
 src="$(realpath "${1:?fresh authorized upstream checkout}")"
 out="$(realpath -m "${2:?diagnostic directory}")"
 subsystem="${3:?subsystem}"
-case "$subsystem" in filesystem|vpklib|tier2|vstdlib) ;; *) exit 2;; esac
+case "$subsystem" in filesystem|vpklib|tier2|vstdlib|mathlib) ;; *) exit 2;; esac
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 pin=9f9a2053b7a449ec8389c3eeaad693aa113396ec
 test "$(git -C "$src" rev-parse HEAD)" = "$pin"
@@ -27,6 +27,7 @@ flags=(-std=gnu++11 -O0 -g -fsigned-char -march=armv8-a+crc+crypto -mtune=cortex
 case "$subsystem" in
  filesystem) flags+=(-DFILESYSTEM_STDIO_EXPORTS=1 -DDONT_PROTECT_FILEIO_FUNCTIONS=1 -DSUPPORT_PACKED_STORE=1);;
  vstdlib) flags+=(-DVSTDLIB_DLL_EXPORT=1);;
+ mathlib) flags+=(-DMATHLIB_LIB=1 -I"$src/public/mathlib");;
 esac
 printf '%s\n' "${flags[@]}" > "$out/compile-flags.txt"
 printf 'file\tresult\n' > "$out/summary.tsv"

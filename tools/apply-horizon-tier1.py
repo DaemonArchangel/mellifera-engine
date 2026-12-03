@@ -171,3 +171,12 @@ edit("tier1/strtools.cpp",
 edit("filesystem/basefilesystem.cpp",
      "\treturn &m_EmptySearchPath;\n}\n\n\n//-----------------------------------------------------------------------------\n// Purpose: \n//-----------------------------------------------------------------------------\nCBaseFileSystem::CSearchPath *CBaseFileSystem::CSearchPathsIterator::GetNext()",
      "#if defined(XOF_HORIZON)\n    return m_EmptySearchPath.m_pPathIDInfo ? &m_EmptySearchPath : NULL;\n#else\n\treturn &m_EmptySearchPath;\n#endif\n}\n\n\n//-----------------------------------------------------------------------------\n// Purpose: \n//-----------------------------------------------------------------------------\nCBaseFileSystem::CSearchPath *CBaseFileSystem::CSearchPathsIterator::GetNext()")
+
+# AMD 3DNow is an x86 instruction set, not an ARM dispatch candidate.
+# Keep the Waf translation unit in coverage, but exclude its x86-only implementation.
+edit("mathlib/3dnow.cpp",
+     "#if !defined(COMPILER_MSVC64) && !defined(LINUX) && !defined(COMPILER_CLANG)",
+     "#if !defined(XOF_HORIZON) && !defined(COMPILER_MSVC64) && !defined(LINUX) && !defined(COMPILER_CLANG)")
+edit("mathlib/mathlib_base.cpp",
+     "#if !defined( OSX ) && !defined( PLATFORM_WINDOWS_PC64 ) && !defined(LINUX) && !defined(PLATFORM_BSD)",
+     "#if !defined(XOF_HORIZON) && !defined( OSX ) && !defined( PLATFORM_WINDOWS_PC64 ) && !defined(LINUX) && !defined(PLATFORM_BSD)")
