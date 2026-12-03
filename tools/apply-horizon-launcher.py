@@ -5,6 +5,9 @@ import re
 import sys
 root = pathlib.Path(sys.argv[1])
 edits = [["appframework/sdlmgr.cpp","COpenGLEntryPoints *gGL = NULL;","// ToGL owns the shared current-context entrypoint table."],["togl/linuxwin/glentrypoints.cpp","#if defined(OSX) || defined(LINUX) || (defined (WIN32) && defined( DX_TO_GL_ABSTRACTION )) || defined(PLATFORM_BSD)\n\t#include \"appframework/ilaunchermgr.h\"\n\tILauncherMgr *g_pLauncherMgr = NULL;\n#endif","#if defined(__SWITCH__)\n\t#include \"appframework/ilaunchermgr.h\"\n\t// The integrated MaterialSystem owns the exported dependency pointer.\n#elif defined(OSX) || defined(LINUX) || (defined (WIN32) && defined( DX_TO_GL_ABSTRACTION )) || defined(PLATFORM_BSD)\n\t#include \"appframework/ilaunchermgr.h\"\n\tILauncherMgr *g_pLauncherMgr = NULL;\n#endif"],["togl/linuxwin/glentrypoints.cpp","#elif !defined ( OSX ) && !defined( __ANDROID__ )","#elif !defined ( OSX ) && !defined( __ANDROID__ ) && !defined(__SWITCH__)"]]
+# This translation unit does not use the desktop windowed application macro.
+# Keep IAppSystemGroup and other direct dependencies; do not fake a Linux target.
+edits.append(("togl/linuxwin/glentrypoints.cpp", "#include \"appframework/AppFramework.h\"", "// Horizon uses its own application entrypoint; no AppFramework macro needed here."))
 for rel, old, new in edits:
     path = root / rel
     text = path.read_text()
