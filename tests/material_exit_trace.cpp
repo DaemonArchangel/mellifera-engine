@@ -6,13 +6,17 @@
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
+// Linker-defined boundaries require external C linkage at global scope.
+using Finalizer=void(*)();
+extern "C" {
+extern Finalizer __fini_array_start[];
+extern Finalizer __fini_array_end[];
+}
 namespace {
 constexpr char path[]="sdmc:/switch/mellifera-engine-material-runtime/mellifera-engine-material-exit.log";
 bool armed=false, tracing=false, busy=false;
 unsigned sequence=0;
 constexpr unsigned limit=16000;
-using Finalizer=void(*)();
-extern "C" Finalizer __fini_array_start[], __fini_array_end[];
 void append(const char* msg){
     const int saved=errno;
     int fd=open(path,O_WRONLY|O_CREAT|O_APPEND,0666);
