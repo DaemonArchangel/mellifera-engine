@@ -321,10 +321,12 @@ if [[ "$mode" == material-combined ]]; then
     [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid build revision" >&2; exit 2; }
     printf '%s\n' "$revision" > "$base_out/build-revision.txt"
     if "${prefix}g++" "${linkflags[@]}" -DDX_TO_GL_ABSTRACTION -DMATHLIB_LIB=1 "-DXOF_REVISION=\"$revision\"" -Wl,-u,g_FileSystem_Stdio \
-        "$repo_root/tests/material_runtime.cpp" -Wl,--gc-sections -Wl,--start-group \
+        "$repo_root/tests/material_runtime.cpp" "$repo_root/tests/material_exit_trace.cpp" -Wl,--wrap=__cxa_atexit -Wl,--gc-sections -Wl,--start-group \
         -Wl,--whole-archive "${material[@]}" "${empty[@]}" -Wl,--no-whole-archive "${foundation[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
         -Wl,-Map,"$base_out/material-runtime.map" -o "$tmp/material-runtime.elf" > "$base_out/material-runtime-package.log" 2>&1 &&
         "${prefix}readelf" -h "$tmp/material-runtime.elf" >> "$base_out/material-runtime-package.log" && grep -q AArch64 "$base_out/material-runtime-package.log" &&
+        "${prefix}nm" -n -C "$tmp/material-runtime.elf" > "$base_out/material-runtime-symbols.txt" &&
+        grep -q " __wrap___cxa_atexit$" "$base_out/material-runtime-symbols.txt" &&
         elf2nro "$tmp/material-runtime.elf" "$tmp/material-runtime.nro" >> "$base_out/material-runtime-package.log" 2>&1 &&
         test -s "$tmp/material-runtime.nro"; then
       printf 'material-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"

@@ -17,6 +17,8 @@
 #include "source_module_adapter.hpp"
 void* MelliferaEmptyShaderFactory(const char*, int*);
 void* ShaderFactory(const char*, int*);
+extern "C" bool mellifera_exit_arm(const char*);
+extern "C" void mellifera_exit_marker(const char*);
 #ifndef XOF_REVISION
 #define XOF_REVISION "unknown"
 #endif
@@ -128,8 +130,13 @@ int main(){
         std::fprintf(log_file,"Checks: %u\nFailures: %u\nDiagnostic wall ms: %.3f\n",checks,failures,1000.0*double(armGetSystemTick()-start)/armGetSystemTickFreq());
         std::fclose(log_file);
     }else{++failures;std::puts("FAIL: log open");}
-    std::printf("Checks: %u Failures: %u\nPress + to exit.\n",checks,failures);
+    bool tracing=mellifera_exit_arm(XOF_REVISION);
+    std::printf("Checks: %u Failures: %u\nExit trace: %s\nPress + to exit.\n",checks,failures,tracing?"armed":"FAILED");
     padConfigureInput(1,HidNpadStyleSet_NpadStandard);PadState pad;padInitializeDefault(&pad);
-    while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus)break;consoleUpdate(nullptr);}
-    consoleExit(nullptr);return failures?1:0;
+    while(appletMainLoop()){padUpdate(&pad);if(padGetButtonsDown(&pad)&HidNpadButton_Plus){mellifera_exit_marker("Plus pressed");break;}consoleUpdate(nullptr);}
+    mellifera_exit_marker("Before consoleExit");
+    consoleExit(nullptr);
+    mellifera_exit_marker("After consoleExit");
+    mellifera_exit_marker("Returning from main");
+    return failures||!tracing?1:0;
 }
