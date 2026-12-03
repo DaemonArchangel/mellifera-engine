@@ -186,3 +186,10 @@ edit("mathlib/mathlib_base.cpp",
 edit("mathlib/sse.cpp",
      "#elif defined( POSIX )\n        sincosf(x, s, c);",
      "#elif defined(XOF_HORIZON)\n    *s = sinf(x);\n    *c = cosf(x);\n#elif defined( POSIX )\n        sincosf(x, s, c);")
+
+# mathlib_base.cpp owns the const vec3_origin declared in mathlib.h.
+# vector.cpp supplies a conflicting writable global in upstream's Waf list.
+# Retain the translation unit, but do not emit a second definition on Horizon.
+edit("mathlib/vector.cpp",
+     "Vector vec3_origin(0,0,0);",
+     "#if !defined(XOF_HORIZON)\nVector vec3_origin(0,0,0);\n#endif")

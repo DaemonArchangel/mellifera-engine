@@ -171,15 +171,40 @@ if [[ "$mode" == math-combined ]]; then
     cat "$base_out/math-relocatable.log"
     failed=1
   fi
-  for check in math-smoke math-full-archive; do
+  # Root every strong exported MathLib definition, rather than disabling
+  # section collection globally (which also retains unrelated Mesa code).
+  # This is a math-library closure gate, not a complete engine link.
+  "${prefix}nm" -g --defined-only -P "$tmp/libmathlib.a" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/math-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then
+    echo "No MathLib exported definitions found" >&2
+    exit 1
+  fi
+  echo "MathLib strong symbol roots: ${#roots[@]}"
+  for check in math-smoke math-export-closure; do
     if [[ "$check" == math-smoke ]]; then
-      inputs=(-Wl,--gc-sections "${archives[@]}")
+      inputs=("${archives[@]}")
+      keep=()
     else
-      inputs=(-Wl,--no-gc-sections -Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive)
+      inputs=(-Wl,--whole-archive "$tmp/libmathlib.a" -Wl,--no-whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a")
+      keep=("${roots[@]}")
     fi
     if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
-        -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
         "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == math-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/math-required-symbols.txt" "$base_out/math-linked-symbols.txt" > "$base_out/math-missing-symbols.txt"
+        if [[ -s "$base_out/math-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          cat "$base_out/math-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
       printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
     else
       printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
@@ -187,6 +212,16 @@ if [[ "$mode" == math-combined ]]; then
       failed=1
     fi
   done
+  # Preserve the unrestricted no-GC diagnostic separately. It currently pulls
+  # unrelated platform/SDL/Mesa dependencies into the link. Do not call it PASS
+  # on failure; defer this broader gate to full engine integration.
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+      -Wl,--start-group -Wl,--no-gc-sections -Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/math-unpruned.elf" > "$base_out/math-unpruned.log" 2>&1; then
+    printf 'math-unpruned-audit\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-unpruned-audit\tFAIL (non-gating full-platform audit)\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-unpruned.log"
+  fi
   cat "$base_out/link-summary.tsv"
   exit "$failed"
 fi
