@@ -3,12 +3,12 @@
 set -euo pipefail
 src="$(realpath "${1:?upstream checkout required}")"
 out="$(realpath -m "${2:?diagnostic directory required}")"
-mode="${3:?tier0, tier1, combined, filesystem-combined, math-combined, physics-combined or texture-combined required}"
-case "$mode" in tier0|tier1|combined|filesystem-combined|math-combined|physics-combined|texture-combined) ;; *) exit 2;; esac
+mode="${3:?tier0, tier1, combined, filesystem-combined, math-combined, physics-combined texture-combined or material-combined required}"
+case "$mode" in tier0|tier1|combined|filesystem-combined|math-combined|physics-combined|texture-combined|material-combined) ;; *) exit 2;; esac
 base_out="$out"
 local_nro=""
 if [[ $# -gt 3 ]]; then
-  [[ "$mode" == combined || "$mode" == filesystem-combined || "$mode" == math-combined || "$mode" == physics-combined || "$mode" == texture-combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
+  [[ "$mode" == combined || "$mode" == filesystem-combined || "$mode" == math-combined || "$mode" == physics-combined || "$mode" == texture-combined || "$mode" == material-combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
   if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
     [[ "${MELLIFERA_ENGINE_AUTHORIZED_LOCAL_NRO:-${HIDDEN_ENGINE_AUTHORIZED_LOCAL_NRO:-${XOF_AUTHORIZED_LOCAL_NRO:-0}}}" == 1 ]] || { echo "Local export requires explicit opt-in" >&2; exit 2; }
   fi
@@ -23,7 +23,7 @@ if [[ "$mode" == physics-combined ]]; then
   test "$(git -C "$src/ivp" rev-parse HEAD)" = 47533475e01cbff05fbc3bbe8b4edc485f292cea
   git -C "$src/ivp" diff --quiet && git -C "$src/ivp" diff --cached --quiet || { echo "Use a fresh disposable IVP checkout" >&2; exit 2; }
 fi
-if [[ "$mode" == texture-combined ]]; then
+if [[ "$mode" == texture-combined || "$mode" == material-combined ]]; then
   test "$(git -C "$src/thirdparty" rev-parse HEAD)" = c5b901ecef515ea068fa8b8a19ca5cd5353905cb
   git -C "$src/thirdparty" diff --quiet && git -C "$src/thirdparty" diff --cached --quiet
   git -C "$src/thirdparty" rev-parse HEAD > "$out/thirdparty-revision.txt"
@@ -41,6 +41,8 @@ git -C "$src" rev-parse HEAD > "$out/revision.txt"
 compile_tier() (
   tier="$1"
   out="$2"
+  source_dir="$tier"
+  case "$tier" in shaderlib|shaderapiempty) source_dir="materialsystem/$tier";; esac
   mkdir -p "$out" "$tmp/$tier"
   if [[ "$out" != "$base_out" ]]; then
     cp "$base_out/compiler.txt" "$base_out/revision.txt" "$base_out/overlay.txt" "$out/"
@@ -49,7 +51,7 @@ flags=(-O0 -g -fsigned-char -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=sof
   -ffunction-sections -fdata-sections -D__SWITCH__ -DXOF_HORIZON=1 -DPOSIX=1 -D_POSIX=1
   -DPLATFORM_POSIX=1 -DGNUC -DCOMPILER_GCC=1 -DNO_HOOK_MALLOC -DNO_MEMOVERRIDE_NEW_DELETE=1 -DNDEBUG
   -I"$repo_root/platform" -I"$DEVKITPRO/libnx/include" -I"$src" -I"$src/public"
-  -I"$src/public/tier0" -I"$src/public/tier1" -I"$src/public/tier2" -I"$src/public/vstdlib" -I"$src/common" -I"$src/$tier"
+  -I"$src/public/tier0" -I"$src/public/tier1" -I"$src/public/tier2" -I"$src/public/vstdlib" -I"$src/common" -I"$src/$source_dir"
   -I"$DEVKITPRO/portlibs/switch/include" -I"$DEVKITPRO/portlibs/switch/include/SDL2")
 if [[ "$tier" != tier0 ]]; then
   flags+=(-DTIER1_STATIC_LIB=1)
@@ -62,7 +64,11 @@ case "$tier" in
   filesystem) flags+=(-DFILESYSTEM_STDIO_EXPORTS=1 -DDONT_PROTECT_FILEIO_FUNCTIONS=1 -DSUPPORT_PACKED_STORE=1);;
   vstdlib) flags+=(-DVSTDLIB_DLL_EXPORT=1);;
   mathlib) flags+=(-DMATHLIB_LIB=1 -I"$src/public/mathlib");;
-  bitmap|vtf) flags+=(-DDX_TO_GL_ABSTRACTION -DGL_GLEXT_PROTOTYPES -DUSE_SDL=1 -DFAST_MATERIALVAR_ACCESS=1 -I"$src/materialsystem" -I"$src/thirdparty/stb");;
+  bitmap|vtf|materialsystem|shaderlib|shaderapiempty) flags+=(-DDX_TO_GL_ABSTRACTION -DGL_GLEXT_PROTOTYPES -DUSE_SDL=1 -DFAST_MATERIALVAR_ACCESS=1 -I"$src/materialsystem" -I"$src/thirdparty/stb");;
+esac
+case "$tier" in
+  materialsystem) flags+=(-DDEFINE_MATERIALSYSTEM_INTERFACE -DMATERIALSYSTEM_EXPORTS -Dstrncpy=use_Q_strncpy_instead -D_snprintf=use_Q_snprintf_instead);;
+  shaderapiempty) flags+=(-DSHADER_DLL_EXPORT -DPROTECTED_THINGS_ENABLE);;
 esac
 printf 'file\tresult\n' > "$out/summary.tsv"
 failed=0
@@ -71,7 +77,11 @@ while IFS= read -r file; do
   [[ -n "$file" ]] || continue
   # In a single executable the shared allocator shim must have exactly one owner.
   # Independent manifests still compile every original entry.
-  if [[ ( "$mode" == filesystem-combined || "$mode" == physics-combined || "$mode" == texture-combined ) && "$tier" == vstdlib && "$file" == ../public/tier0/memoverride.cpp ]]; then
+  if [[ ( "$mode" == filesystem-combined || "$mode" == physics-combined || "$mode" == texture-combined || "$mode" == material-combined ) && "$tier" == vstdlib && "$file" == ../public/tier0/memoverride.cpp ]]; then
+    printf '%s\tSHARED (filesystem owner)\n' "$file" >> "$out/summary.tsv"
+    continue
+  fi
+  if [[ "$mode" == material-combined && ( "$tier" == materialsystem || "$tier" == shaderapiempty ) && "${file##*/}" == memoverride.cpp ]]; then
     printf '%s\tSHARED (filesystem owner)\n' "$file" >> "$out/summary.tsv"
     continue
   fi
@@ -83,8 +93,8 @@ while IFS= read -r file; do
   if [[ "$tier/$file" == tier0/assert_dialog.cpp ]]; then
     extra+=(-DUSE_SDL=1 -D_snprintf=snprintf)
   fi
-  echo "Compiling $tier/$file"
-  if "$compiler" "$standard" "${flags[@]}" "${extra[@]}" -c "$src/$tier/$file" -o "$obj" > "$log" 2>&1 &&
+  echo "Compiling $source_dir/$file"
+  if "$compiler" "$standard" "${flags[@]}" "${extra[@]}" -c "$src/$source_dir/$file" -o "$obj" > "$log" 2>&1 &&
     "${prefix}readelf" -h "$obj" >> "$log" 2>&1 && grep -q AArch64 "$log"; then
     printf '%s\tPASS\n' "$file" >> "$out/summary.tsv"
     objects+=("$obj")
@@ -127,7 +137,7 @@ cat "$out/summary.tsv"
 exit "$failed"
 )
 
-if [[ "$mode" != combined && "$mode" != filesystem-combined && "$mode" != math-combined && "$mode" != physics-combined && "$mode" != texture-combined ]]; then
+if [[ "$mode" != combined && "$mode" != filesystem-combined && "$mode" != math-combined && "$mode" != physics-combined && "$mode" != texture-combined && "$mode" != material-combined ]]; then
   compile_tier "$mode" "$base_out"
   exit $?
 fi
@@ -135,12 +145,12 @@ fi
 failed=0
 compile_tier tier0 "$base_out/tier0" || failed=1
 compile_tier tier1 "$base_out/tier1" || failed=1
-if [[ "$mode" == filesystem-combined || "$mode" == physics-combined || "$mode" == texture-combined ]]; then
+if [[ "$mode" == filesystem-combined || "$mode" == physics-combined || "$mode" == texture-combined || "$mode" == material-combined ]]; then
   for lib in vpklib tier2 vstdlib filesystem; do
     compile_tier "$lib" "$base_out/$lib" || failed=1
   done
 fi
-if [[ "$mode" == math-combined || "$mode" == physics-combined || "$mode" == texture-combined ]]; then
+if [[ "$mode" == math-combined || "$mode" == physics-combined || "$mode" == texture-combined || "$mode" == material-combined ]]; then
   compile_tier mathlib "$base_out/mathlib" || failed=1
 fi
 if [[ "$mode" == physics-combined ]]; then
@@ -149,8 +159,13 @@ if [[ "$mode" == physics-combined ]]; then
     compile_physics_target "$lib" "$base_out/$lib" "$tmp" filesystem || failed=1
   done
 fi
-if [[ "$mode" == texture-combined ]]; then
+if [[ "$mode" == texture-combined || "$mode" == material-combined ]]; then
   for lib in bitmap vtf; do
+    compile_tier "$lib" "$base_out/$lib" || failed=1
+  done
+fi
+if [[ "$mode" == material-combined ]]; then
+  for lib in shaderlib materialsystem shaderapiempty; do
     compile_tier "$lib" "$base_out/$lib" || failed=1
   done
 fi
@@ -184,6 +199,13 @@ if command -v pkg-config >/dev/null &&
 fi
 # Texture closure is scoped to CPU bitmap/VTF, not renderer dependencies.
 if [[ "$mode" == texture-combined ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid build revision" >&2; exit 2; }
+  printf '%s\n' "$revision" > "$base_out/build-revision.txt"
   texture_archives=("$tmp/libvtf.a" "$tmp/libbitmap.a")
   archives=("${texture_archives[@]}" "$tmp/libmathlib.a" "$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
   if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/texture-combined.o" > "$base_out/texture-relocatable.log" 2>&1; then
@@ -202,7 +224,7 @@ if [[ "$mode" == texture-combined ]]; then
   for check in texture-smoke texture-export-closure; do
     extra=()
     if [[ "$check" == texture-export-closure ]]; then extra=("${roots[@]}"); fi
-    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -Wl,-u,g_FileSystem_Stdio "-DXOF_REVISION=\"$(git -C "$repo_root" rev-parse --short HEAD)\"" \
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -Wl,-u,g_FileSystem_Stdio "-DXOF_REVISION=\"$revision\"" \
         "$repo_root/tests/texture_runtime.cpp" -Wl,--gc-sections "${extra[@]}" -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
         -Wl,-Map,"$base_out/$check.map" -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
         "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
@@ -239,6 +261,51 @@ if [[ "$mode" == texture-combined ]]; then
   else
     printf 'texture-runtime-package\tBLOCKED\n' >> "$base_out/link-summary.tsv"
   fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Keep the headless shader module logically separate from MaterialSystem.
+# A joint relocatable audit is deliberately strict; it exposes shared globals.
+if [[ "$mode" == material-combined ]]; then
+  foundation=("$tmp/libvtf.a" "$tmp/libbitmap.a" "$tmp/libmathlib.a" "$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  material=("$tmp/libmaterialsystem.a" "$tmp/libshaderlib.a")
+  empty=("$tmp/libshaderapiempty.a")
+  for check in material-relocatable empty-relocatable material-joint-relocatable; do
+    case "$check" in
+      material-relocatable) inputs=("${material[@]}" "${foundation[@]}");;
+      empty-relocatable) inputs=("${empty[@]}" "${foundation[@]}");;
+      material-joint-relocatable) inputs=("${material[@]}" "${empty[@]}" "${foundation[@]}");;
+    esac
+    if "${prefix}ld" -r --whole-archive "${inputs[@]}" --no-whole-archive -o "$tmp/$check.o" > "$base_out/$check.log" 2>&1; then
+      "${prefix}nm" -u -C "$tmp/$check.o" > "$base_out/$check-undefined.txt"
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # Two independent executables intentionally avoid duplicate factory registrations.
+  # This roots real interface constructors and vtables, not fake dependency stubs.
+  for check in material-factory-link empty-factory-link; do
+    if [[ "$check" == material-factory-link ]]; then
+      inputs=("${material[@]}"); define=-DMELLIFERA_EMPTY_FACTORY=0
+    else
+      inputs=("${empty[@]}"); define=-DMELLIFERA_EMPTY_FACTORY=1
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DDX_TO_GL_ABSTRACTION -DMATHLIB_LIB=1 "$define" -Wl,-u,g_FileSystem_Stdio \
+        "$repo_root/tests/material_factory_link.cpp" -Wl,--gc-sections -Wl,--start-group \
+        -Wl,--whole-archive "${inputs[@]}" -Wl,--no-whole-archive "${foundation[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -Wl,-Map,"$base_out/$check.map" -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
   cat "$base_out/link-summary.tsv"
   exit "$failed"
 fi
