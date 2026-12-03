@@ -21,3 +21,7 @@ The owner requests centralized builds in the private Mellifera Engine repository
 After a successful filesystem-combined job, download the private artifact mellifera-engine-filesystem-runtime. Place NRO in sdmc:/switch/mellifera-engine-filesystem-runtime/ and launch via title override at stock clocks. Return mellifera-engine-filesystem-runtime.log even if a crash occurs. If a crash leaves mellifera-engine-fs-fixture.bin in that directory, remove just that generated test fixture before retrying. Synchronous -noasync first; no game assets, no async/VPK claims.
 
 Revision 2: delete only the old generated mellifera-engine-fs-fixture.bin in the test directory before retrying. The probe now checks exact path resolution, absolute reads and empty search lists, and logs removal and post-removal lookups separately. Return the log even on crash; if possible retain the crash screen or Atmosphere report.
+
+## Async and VPK hardware tests
+
+From successful filesystem-combined job, download private artifact mellifera-engine-asset-runtime. Extract mellifera-engine-async-runtime.nro to sdmc:/switch/mellifera-engine-async-runtime/ and mellifera-engine-vpk-runtime.nro to sdmc:/switch/mellifera-engine-vpk-runtime/. Launch separately via title override at stock clocks, VPK first to isolate archive behavior. Press + to exit after each; return both same-named .log files even on failure. On retry after crash remove only generated mellifera-vpk-fixture_dir.vpk, mellifera-vpk-fixture_000.vpk or mellifera-async-fixture.bin in their respective test folders. No game assets needed.
