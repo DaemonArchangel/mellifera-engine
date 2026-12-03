@@ -29,6 +29,9 @@ if [[ "$mode" == texture-combined || "$mode" == material-combined ]]; then
   git -C "$src/thirdparty" rev-parse HEAD > "$out/thirdparty-revision.txt"
 fi
 python3 "$repo_root/tools/apply-horizon-tier1.py" "$src" > "$out/overlay.txt"
+if [[ "$mode" == material-combined ]]; then
+  python3 "$repo_root/tools/apply-horizon-material.py" "$src" > "$out/material-overlay.txt"
+fi
 if [[ "$mode" == physics-combined ]]; then
   python3 "$repo_root/tools/apply-horizon-physics.py" "$src" > "$out/physics-overlay.txt"
 fi

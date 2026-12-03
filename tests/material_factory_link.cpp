@@ -3,7 +3,7 @@
 #include "materialsystem/imaterialsystem.h"
 #if MELLIFERA_EMPTY_FACTORY
 #include "shaderapi/ishaderapi.h"
-#include "shaderapi/ishaderdevice.h"
+#include "shaderapi/IShaderDevice.h"
 #include "shaderapi/ishadershadow.h"
 #endif
 int main(){

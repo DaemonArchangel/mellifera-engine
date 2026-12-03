@@ -2,7 +2,7 @@ name: Mellifera Engine MaterialSystem and headless shader linkage
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-material-link.yml', 'tools/upstream-tier-coverage.sh', 'tools/manifests/**', 'tools/apply-horizon-tier1.py', 'tests/material_factory_link.cpp', 'platform/**']
+    paths: ['.github/workflows/upstream-material-link.yml', 'tools/upstream-tier-coverage.sh', 'tools/manifests/**', 'tools/apply-horizon-tier1.py', 'tools/apply-horizon-material.py', 'tests/material_factory_link.cpp', 'platform/**']
   workflow_dispatch:
 permissions:
   contents: read
