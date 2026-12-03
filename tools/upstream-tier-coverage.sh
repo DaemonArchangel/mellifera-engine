@@ -366,6 +366,14 @@ if [[ "$mode" == material-combined ]]; then
   else
     printf 'material-runtime-package\tBLOCKED\n' >> "$base_out/link-summary.tsv"
   fi
+  if [[ "${MELLIFERA_LAUNCHER_LINK:-0}" == 1 ]]; then
+    if (( failed == 0 )); then
+      source "$repo_root/tools/launcher-link-gate.sh"
+      launcher_link_gate || failed=1
+    else
+      printf 'launcher-material-link\tBLOCKED\n' >> "$base_out/link-summary.tsv"
+    fi
+  fi
   cat "$base_out/link-summary.tsv"
   exit "$failed"
 fi
