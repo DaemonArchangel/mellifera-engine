@@ -13,7 +13,10 @@ extern Finalizer __fini_array_start[];
 extern Finalizer __fini_array_end[];
 }
 namespace {
-constexpr char path[]="sdmc:/switch/mellifera-engine-material-runtime/mellifera-engine-material-exit.log";
+#ifndef MELLIFERA_EXIT_TRACE_PATH
+#define MELLIFERA_EXIT_TRACE_PATH "sdmc:/switch/mellifera-engine-material-runtime/mellifera-engine-material-exit.log"
+#endif
+constexpr char path[]=MELLIFERA_EXIT_TRACE_PATH;
 bool armed=false, tracing=false, busy=false;
 unsigned sequence=0;
 constexpr unsigned limit=16000;

@@ -21,5 +21,10 @@ for old, new, expected in [("g_pLauncherMgr", "s_MelliferaSDLMgr", 9), ("VoidFnP
     if n != expected:
         raise SystemExit(f"sdlmgr: unexpected {old} count {n}")
 text = text.replace("ILauncherMgr *s_MelliferaSDLMgr = NULL;", "static ILauncherMgr *s_MelliferaSDLMgr = NULL;")
+# Static storage zero-initializes cold fields, and explicit Init owns video/GL.
+for before, after in [["CSDLMgr::CSDLMgr()\n{\n\tm_Window = NULL;\n\tInit();\n}","CSDLMgr::CSDLMgr()\n{\n\t// Factory construction must not claim display ownership. Init does that.\n\tm_Window = NULL;\n#if defined(DX_TO_GL_ABSTRACTION)\n\tm_GLContext = NULL;\n\tm_readFBO = 0;\n\tm_displayDB = NULL;\n#endif\n}"],["s_MelliferaSDLMgr = new CSDLMgr();","static CSDLMgr instance;\n\t\ts_MelliferaSDLMgr = &instance;"]]:
+    if text.count(before) != 1:
+        raise SystemExit(f"sdlmgr: unexpected lifecycle anchor {before[:80]!r}")
+    text = text.replace(before, after)
 path.write_text(text)
 print("Isolated SDL singleton and proc callback; retained real ToGL table and disabled GLX-only fallback on Horizon")

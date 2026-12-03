@@ -72,3 +72,14 @@ if text.count(before) != 2:
 text = text.replace(before, after)
 path.write_text(text)
 print("Moved texture workers to explicit init/shutdown; checked thread creation")
+
+
+# Disconnect must release all borrowed interfaces and permit a fresh selection.
+path = pathlib.Path(sys.argv[1]) / "materialsystem/cmaterialsystem.cpp"
+text = path.read_text()
+before = "\t\t// Unload the DLL\n\t\tDestroyShaderAPI();\n\t}\n\tg_pShaderAPI = NULL;\n\tg_pHWConfig = NULL;\n\tg_pShaderShadow = NULL;\n\tg_pShaderDevice = NULL;\n\tBaseClass::Disconnect();"
+after = "\t}\n\t// Release even a partially connected shader module; its code is resident.\n\tDestroyShaderAPI();\n\tm_ShaderAPIFactory = NULL;\n\tdelete[] m_pShaderDLL;\n\tm_pShaderDLL = NULL;\n\tg_pShaderAPI = NULL;\n\tg_pHWConfig = NULL;\n\tg_pShaderShadow = NULL;\n\tg_pShaderDevice = NULL;\n#if defined(USE_SDL)\n\tg_pLauncherMgr = NULL;\n#endif\n\tBaseClass::Disconnect();"
+if text.count(before) != 1:
+    raise SystemExit("cmaterialsystem: unexpected Disconnect anchor")
+path.write_text(text.replace(before, after))
+print("Clear shader factory, module name and launcher reference on MaterialSystem Disconnect")

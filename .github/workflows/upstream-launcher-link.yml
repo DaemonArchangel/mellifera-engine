@@ -2,7 +2,7 @@ name: Mellifera Engine SDL launcher and MaterialSystem linkage
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-launcher-link.yml', 'tools/launcher-link-gate.sh', 'tools/apply-horizon-launcher.py', 'tests/launcher_material_link.cpp', 'tools/upstream-tier-coverage.sh', 'tools/apply-horizon-material.py', 'tools/apply-horizon-tier1.py', 'platform/**', 'tools/manifests/**', 'tests/material*.cpp']
+    paths: ['.github/workflows/upstream-launcher-link.yml', 'tools/launcher-link-gate.sh', 'tools/apply-horizon-launcher.py', 'tests/launcher_material_link.cpp', 'tests/launcher_material_runtime.cpp', 'tools/upstream-tier-coverage.sh', 'tools/apply-horizon-material.py', 'tools/apply-horizon-tier1.py', 'platform/**', 'tools/manifests/**', 'tests/material*.cpp']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,6 +41,13 @@ jobs:
           MELLIFERA_LAUNCHER_LINK: '1'
         shell: bash
         run: bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/launcher-link-diagnostics" material-combined
+      - name: Upload launcher hardware probe
+        uses: actions/upload-artifact@v4
+        with:
+          name: mellifera-engine-launcher-runtime
+          path: runtime-test/mellifera-engine-launcher-runtime.nro
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload diagnostic logs
         if: always()
         uses: actions/upload-artifact@v4
