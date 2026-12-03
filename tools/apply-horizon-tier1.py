@@ -180,3 +180,9 @@ edit("mathlib/3dnow.cpp",
 edit("mathlib/mathlib_base.cpp",
      "#if !defined( OSX ) && !defined( PLATFORM_WINDOWS_PC64 ) && !defined(LINUX) && !defined(PLATFORM_BSD)",
      "#if !defined(XOF_HORIZON) && !defined( OSX ) && !defined( PLATFORM_WINDOWS_PC64 ) && !defined(LINUX) && !defined(PLATFORM_BSD)")
+
+# The ARM SSE compatibility implementation independently calls the GNU
+# sincosf extension. Keep the same portable scalar fallback as mathlib.h.
+edit("mathlib/sse.cpp",
+     "#elif defined( POSIX )\n        sincosf(x, s, c);",
+     "#elif defined(XOF_HORIZON)\n    *s = sinf(x);\n    *c = cosf(x);\n#elif defined( POSIX )\n        sincosf(x, s, c);")
