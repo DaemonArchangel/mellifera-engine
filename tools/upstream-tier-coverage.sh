@@ -207,12 +207,14 @@ if [[ "$mode" == filesystem-combined ]]; then
     failed=1
   fi
   # Independent executables isolate asynchronous worker failures from VPK parsing.
-  for asset_mode in async vpk; do
+  for asset_mode in async vpk bsp; do
     async_define=0
     [[ "$asset_mode" != async ]] || async_define=1
     check="$asset_mode-runtime-package"
+    asset_source="$repo_root/tests/asset_runtime.cpp"
+    [[ "$asset_mode" != bsp ]] || asset_source="$repo_root/tests/bsp_runtime.cpp"
     if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" "-DMELLIFERA_ASYNC_TEST=$async_define" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
-        "$repo_root/tests/asset_runtime.cpp" -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        "$asset_source" -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
         -o "$tmp/$asset_mode-runtime.elf" > "$base_out/$check.log" 2>&1 &&
         elf2nro "$tmp/$asset_mode-runtime.elf" "$tmp/$asset_mode-runtime.nro" >> "$base_out/$check.log" 2>&1 &&
         test -s "$tmp/$asset_mode-runtime.nro"; then
@@ -224,7 +226,7 @@ if [[ "$mode" == filesystem-combined ]]; then
     fi
   done
   if [[ -n "$local_nro" && "$failed" == 0 ]]; then
-    for asset_mode in async vpk; do
+    for asset_mode in async vpk bsp; do
       cp "$tmp/$asset_mode-runtime.nro" "$(dirname "$local_nro")/mellifera-engine-$asset_mode-runtime.nro"
     done
   fi

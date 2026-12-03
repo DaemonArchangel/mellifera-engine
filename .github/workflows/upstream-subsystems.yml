@@ -2,7 +2,7 @@ name: Mellifera Engine filesystem and dependency diagnostics
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-subsystems.yml', 'tools/upstream-subsystem-coverage.sh', 'tools/upstream-tier-coverage.sh', 'tests/filesystem_link.cpp', 'tests/filesystem_runtime.cpp', 'tests/asset_runtime.cpp', 'tools/apply-horizon-tier1.py', 'tools/manifests/**', 'platform/**']
+    paths: ['.github/workflows/upstream-subsystems.yml', 'tools/upstream-subsystem-coverage.sh', 'tools/upstream-tier-coverage.sh', 'tests/filesystem_link.cpp', 'tests/filesystem_runtime.cpp', 'tests/asset_runtime.cpp', 'tests/bsp_runtime.cpp', 'tools/apply-horizon-tier1.py', 'tools/manifests/**', 'platform/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -61,6 +61,14 @@ jobs:
           path: |
             private-test/mellifera-engine-async-runtime.nro
             private-test/mellifera-engine-vpk-runtime.nro
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload private BSP runtime test
+        if: matrix.library == 'filesystem-combined' && github.event.repository.private == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: mellifera-engine-bsp-runtime
+          path: private-test/mellifera-engine-bsp-runtime.nro
           if-no-files-found: error
           retention-days: 7
       - name: Upload diagnostic logs only
