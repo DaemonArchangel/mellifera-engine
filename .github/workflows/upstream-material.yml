@@ -16,6 +16,9 @@ jobs:
     container: devkitpro/devkita64:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate diagnostic script syntax
+        shell: bash
+        run: bash -n tools/upstream-material-coverage.sh
       - name: Ensure SDL2 headers
         run: |
           if [ ! -f "$DEVKITPRO/portlibs/switch/include/SDL2/SDL.h" ]; then

@@ -35,8 +35,10 @@ printf '%s\n' "${flags[@]}" > "$out/compile-flags.txt"
 printf 'file\tresult\n' > "$out/summary.tsv"
 failed=0
 objects=()
+attempted=0
 while IFS= read -r file; do
   [[ -n "$file" ]] || continue
+  attempted=$((attempted+1))
   name="${file##*/}"
   log="$out/$name.log"
   obj="$tmp/$name.o"
@@ -48,7 +50,7 @@ while IFS= read -r file; do
   else
     printf '%s\tFAIL\n' "$file" >> "$out/summary.tsv"
     failed=1
-    grep -m 20 -E 'error:|fatal error:' "$log" || true
+    grep -m 20 -E 'error:|fatal error:' "$log" || tail -n 30 "$log"
   fi
 done < "$repo_root/tools/manifests/$subsystem.txt"
 if (( ${#objects[@]} )); then
@@ -60,9 +62,10 @@ else
   status=BLOCKED
 fi
 printf 'archive\t%s\n' "$status" >> "$out/summary.tsv"
-printf 'coverage\t%d/%d\n' "${#objects[@]}" "$(grep -cve '^[[:space:]]*
+printf 'coverage\t%d/%d\n' "${#objects[@]}" "$attempted" >> "$out/summary.tsv"
 cat "$out/summary.tsv"
-exit "$failed"
- "$repo_root/tools/manifests/$subsystem.txt")" >> "$out/summary.tsv"
-cat "$out/summary.tsv"
+if (( attempted == 0 )); then
+  echo "Empty source manifest" >&2
+  exit 2
+fi
 exit "$failed"
