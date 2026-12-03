@@ -2,6 +2,7 @@
 #include <switch.h>
 #include <cstdio>
 #include <cmath>
+#include <vector>
 #include <sys/stat.h>
 #include "tier1/interface.h"
 #include "tier0/icommandline.h"
@@ -190,6 +191,110 @@ void pair_test(IPhysics* physics,int material,bool fixed){
     stage("Destroy pair environment");physics->DestroyEnvironment(env);
     check("Pair environment removed",physics->GetActiveEnvironmentByIndex(0)==nullptr);
 }
+void asset_test(IPhysicsCollision* collision){
+    stage("Build non-cached convex collision asset");
+    Vector verts[8];Vector* ptrs[8];
+    for(int i=0;i<8;++i){
+        verts[i].Init((i&1)?12.f:-12.f,(i&2)?8.f:-8.f,(i&4)?6.f:-6.f);ptrs[i]=&verts[i];
+    }
+    auto* convex=collision->ConvexFromVerts(ptrs,8);
+    check("Generated convex asset",convex!=nullptr);if(!convex)return;
+    const float cv=collision->ConvexVolume(convex);
+    check("Convex volume",near(cv,4608.f,100.f));
+    stage("Convert convex to compact collision surface");
+    auto* original=collision->ConvertConvexToCollide(&convex,1);
+    check("Compact asset created",original!=nullptr);if(!original)return;
+    stage("Serialize native compact collision surface");
+    int size=collision->CollideSize(original);
+    check("Serialized asset size bounded",size>0&&size<=1024*1024);
+    if(size>0&&size<=1024*1024){
+        std::vector<char> bytes(static_cast<size_t>(size),0);
+        int written=collision->CollideWrite(bytes.data(),original,false);
+        std::fprintf(log_file,"asset_bytes=%d written=%d convex_volume=%.6f\n",size,written,double(cv));std::fflush(log_file);
+        check("Serialization size matches",written==size);
+        if(written==size){
+            stage("Deserialize generated collision surface");
+            auto* restored=collision->UnserializeCollide(bytes.data(),size,0);
+            check("Collision asset restored",restored!=nullptr);
+            if(restored){
+                Vector lo,hi,lo2,hi2;QAngle angles(0,0,0);Vector origin(0,0,0);
+                collision->CollideGetAABB(&lo,&hi,original,origin,angles);
+                collision->CollideGetAABB(&lo2,&hi2,restored,origin,angles);
+                check("Original asset expected bounds",finite(lo)&&finite(hi)&&(lo-Vector(-12,-8,-6)).Length()<.1f&&(hi-Vector(12,8,6)).Length()<.1f);
+                check("Restored asset bounds match",finite(lo2)&&finite(hi2)&&(lo-lo2).Length()<.01f&&(hi-hi2).Length()<.01f);
+                float volume=collision->CollideVolume(original),volume2=collision->CollideVolume(restored);
+                check("Restored asset volume matches",near(volume,4608.f,100.f)&&near(volume2,volume,.1f));
+                check("Restored asset serialization size matches",collision->CollideSize(restored)==size);
+                stage("Destroy restored collision asset");collision->DestroyCollide(restored);
+                check("Restored asset destruction returned",true);
+            }
+        }
+    }
+    stage("Destroy original collision asset");collision->DestroyCollide(original);
+    check("Original asset destruction returned",true);
+}
+void articulated_test(IPhysics* physics,int material,bool ragdoll){
+    stage(ragdoll?"Ragdoll joint environment":"Ball socket joint environment");
+    auto* env=physics->CreateEnvironment();check("Articulated environment created",env!=nullptr);if(!env)return;
+    env->SetGravity(Vector(0,0,0));env->SetSimulationTimestep(1.f/60.f);
+    auto pa=params("mellifera_articulated_a"),pb=params("mellifera_articulated_b");
+    pa.enableCollisions=pb.enableCollisions=false;
+    stage("Create articulated bodies");
+    auto* a=env->CreateSphereObject(4.f,material,Vector(-16,0,64),QAngle(0,0,0),&pa,false);
+    auto* b=env->CreateSphereObject(4.f,material,Vector(16,0,64),QAngle(0,0,0),&pb,false);
+    check("Articulated pair created",a&&b);
+    IPhysicsConstraint* joint=nullptr;
+    const Vector anchor_a(16,0,0),anchor_b(-16,0,0);
+    if(a&&b){
+        if(ragdoll){
+            stage("Create limited ragdoll joint");
+            constraint_ragdollparams_t cp;cp.Defaults();
+            AngleMatrix(QAngle(0,0,0),anchor_a,cp.constraintToReference);
+            AngleMatrix(QAngle(0,0,0),anchor_b,cp.constraintToAttached);
+            for(int i=0;i<3;++i)cp.axes[i].SetAxisFriction(-45.f,45.f,0.f);
+            joint=env->CreateRagdollConstraint(a,b,nullptr,cp);
+        }else{
+            stage("Create ball socket joint");
+            constraint_ballsocketparams_t cp;cp.Defaults();
+            cp.InitWithCurrentObjectState(a,b,Vector(0,0,64));
+            joint=env->CreateBallsocketConstraint(a,b,nullptr,cp);
+        }
+        check("Articulated joint created",joint!=nullptr);
+        if(joint){
+            check("Articulated endpoints",joint->GetReferenceObject()==a&&joint->GetAttachedObject()==b);
+            Vector va(0,30,0),vb(0,0,0);
+            a->SetVelocity(&va,nullptr);b->SetVelocity(&vb,nullptr);a->Wake();b->Wake();
+            const float dt=env->GetSimulationTimestep();
+            bool valid=true;float max_error=0.f,final_error=0.f;
+            stage("Simulate articulated joint");
+            const auto begin=armGetSystemTick();
+            for(unsigned i=1;i<=120;++i){
+                env->Simulate(dt);
+                Vector ap,bp,av,bv,aw,bw;
+                a->GetPosition(&ap,nullptr);b->GetPosition(&bp,nullptr);
+                a->GetVelocity(&av,nullptr);b->GetVelocity(&bv,nullptr);
+                a->LocalToWorld(&aw,anchor_a);b->LocalToWorld(&bw,anchor_b);
+                valid=finite(ap)&&finite(bp)&&finite(av)&&finite(bv)&&finite(aw)&&finite(bw);
+                if(!valid)break;
+                final_error=(aw-bw).Length();max_error=std::fmax(max_error,final_error);
+                if(i==1||i%30==0){
+                    sample("joint_a",i,env,a);sample("joint_b",i,env,b);
+                    std::fprintf(log_file,"joint_step=%u anchor_error=%.6f\n",i,double(final_error));std::fflush(log_file);
+                }
+            }
+            Vector av,bv;a->GetVelocity(&av,nullptr);b->GetVelocity(&bv,nullptr);
+            std::fprintf(log_file,"ragdoll=%d max_anchor_error=%.6f final_anchor_error=%.6f momentum_y=%.6f diagnostic_wall_ms=%.3f\n",
+                int(ragdoll),double(max_error),double(final_error),double(10.f*(av.y+bv.y)),1000.0*(armGetSystemTick()-begin)/armGetSystemTickFreq());
+            check("Articulated simulation finite",valid);
+            check("Joint anchor remains coupled",valid&&max_error<4.f&&final_error<2.f);
+            check("Articulated pair momentum",valid&&near(av.y+bv.y,30.f,10.f));
+        }
+    }
+    if(joint){stage("Destroy articulated joint");env->DestroyConstraint(joint);check("Articulated joint destruction returned",true);}
+    stage("Destroy articulated bodies");if(a)env->DestroyObject(a);if(b)env->DestroyObject(b);env->CleanupDeleteList();
+    int count=-1;env->GetObjectList(&count);check("Articulated objects removed",count==0);
+    stage("Destroy articulated environment");physics->DestroyEnvironment(env);check("Articulated environment removed",physics->GetActiveEnvironmentByIndex(0)==nullptr);
+}
 void run(){
     stage("Command line and MathLib");CommandLine()->CreateCmdLine("mellifera-engine-physics-runtime");MathLib_Init(2.2f,2.2f,0.f,2,false,false,false,false);
     stage("Source physics factories");auto factory=Sys_GetFactoryThis();check("Local factory",factory!=nullptr);if(!factory)return;
@@ -210,6 +315,9 @@ void run(){
             collision_test(physics,collision,material);
             pair_test(physics,material,false);
             pair_test(physics,material,true);
+            asset_test(collision);
+            articulated_test(physics,material,false);
+            articulated_test(physics,material,true);
         }
         stage("Physics Shutdown");physics->Shutdown();check("Physics Shutdown returned",true);
     }
