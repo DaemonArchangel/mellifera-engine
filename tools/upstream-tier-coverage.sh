@@ -3,12 +3,12 @@
 set -euo pipefail
 src="$(realpath "${1:?upstream checkout required}")"
 out="$(realpath -m "${2:?diagnostic directory required}")"
-mode="${3:?tier0, tier1, combined, filesystem-combined, math-combined or physics-combined required}"
-case "$mode" in tier0|tier1|combined|filesystem-combined|math-combined|physics-combined) ;; *) exit 2;; esac
+mode="${3:?tier0, tier1, combined, filesystem-combined, math-combined, physics-combined or texture-combined required}"
+case "$mode" in tier0|tier1|combined|filesystem-combined|math-combined|physics-combined|texture-combined) ;; *) exit 2;; esac
 base_out="$out"
 local_nro=""
 if [[ $# -gt 3 ]]; then
-  [[ "$mode" == combined || "$mode" == filesystem-combined || "$mode" == math-combined || "$mode" == physics-combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
+  [[ "$mode" == combined || "$mode" == filesystem-combined || "$mode" == math-combined || "$mode" == physics-combined || "$mode" == texture-combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
   if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
     [[ "${MELLIFERA_ENGINE_AUTHORIZED_LOCAL_NRO:-${HIDDEN_ENGINE_AUTHORIZED_LOCAL_NRO:-${XOF_AUTHORIZED_LOCAL_NRO:-0}}}" == 1 ]] || { echo "Local export requires explicit opt-in" >&2; exit 2; }
   fi
@@ -22,6 +22,11 @@ mkdir -p "$out"
 if [[ "$mode" == physics-combined ]]; then
   test "$(git -C "$src/ivp" rev-parse HEAD)" = 47533475e01cbff05fbc3bbe8b4edc485f292cea
   git -C "$src/ivp" diff --quiet && git -C "$src/ivp" diff --cached --quiet || { echo "Use a fresh disposable IVP checkout" >&2; exit 2; }
+fi
+if [[ "$mode" == texture-combined ]]; then
+  test "$(git -C "$src/thirdparty" rev-parse HEAD)" = c5b901ecef515ea068fa8b8a19ca5cd5353905cb
+  git -C "$src/thirdparty" diff --quiet && git -C "$src/thirdparty" diff --cached --quiet
+  git -C "$src/thirdparty" rev-parse HEAD > "$out/thirdparty-revision.txt"
 fi
 python3 "$repo_root/tools/apply-horizon-tier1.py" "$src" > "$out/overlay.txt"
 if [[ "$mode" == physics-combined ]]; then
@@ -57,6 +62,7 @@ case "$tier" in
   filesystem) flags+=(-DFILESYSTEM_STDIO_EXPORTS=1 -DDONT_PROTECT_FILEIO_FUNCTIONS=1 -DSUPPORT_PACKED_STORE=1);;
   vstdlib) flags+=(-DVSTDLIB_DLL_EXPORT=1);;
   mathlib) flags+=(-DMATHLIB_LIB=1 -I"$src/public/mathlib");;
+  bitmap|vtf) flags+=(-DDX_TO_GL_ABSTRACTION -DGL_GLEXT_PROTOTYPES -DUSE_SDL=1 -DFAST_MATERIALVAR_ACCESS=1 -I"$src/materialsystem" -I"$src/thirdparty/stb");;
 esac
 printf 'file\tresult\n' > "$out/summary.tsv"
 failed=0
@@ -65,7 +71,7 @@ while IFS= read -r file; do
   [[ -n "$file" ]] || continue
   # In a single executable the shared allocator shim must have exactly one owner.
   # Independent manifests still compile every original entry.
-  if [[ ( "$mode" == filesystem-combined || "$mode" == physics-combined ) && "$tier" == vstdlib && "$file" == ../public/tier0/memoverride.cpp ]]; then
+  if [[ ( "$mode" == filesystem-combined || "$mode" == physics-combined || "$mode" == texture-combined ) && "$tier" == vstdlib && "$file" == ../public/tier0/memoverride.cpp ]]; then
     printf '%s\tSHARED (filesystem owner)\n' "$file" >> "$out/summary.tsv"
     continue
   fi
@@ -121,7 +127,7 @@ cat "$out/summary.tsv"
 exit "$failed"
 )
 
-if [[ "$mode" != combined && "$mode" != filesystem-combined && "$mode" != math-combined && "$mode" != physics-combined ]]; then
+if [[ "$mode" != combined && "$mode" != filesystem-combined && "$mode" != math-combined && "$mode" != physics-combined && "$mode" != texture-combined ]]; then
   compile_tier "$mode" "$base_out"
   exit $?
 fi
@@ -129,18 +135,23 @@ fi
 failed=0
 compile_tier tier0 "$base_out/tier0" || failed=1
 compile_tier tier1 "$base_out/tier1" || failed=1
-if [[ "$mode" == filesystem-combined || "$mode" == physics-combined ]]; then
+if [[ "$mode" == filesystem-combined || "$mode" == physics-combined || "$mode" == texture-combined ]]; then
   for lib in vpklib tier2 vstdlib filesystem; do
     compile_tier "$lib" "$base_out/$lib" || failed=1
   done
 fi
-if [[ "$mode" == math-combined || "$mode" == physics-combined ]]; then
+if [[ "$mode" == math-combined || "$mode" == physics-combined || "$mode" == texture-combined ]]; then
   compile_tier mathlib "$base_out/mathlib" || failed=1
 fi
 if [[ "$mode" == physics-combined ]]; then
   source "$repo_root/tools/compile-physics-target.sh"
   for lib in hk_base hk_math havana_constraints ivp_compactbuilder ivp_physics vphysics; do
     compile_physics_target "$lib" "$base_out/$lib" "$tmp" filesystem || failed=1
+  done
+fi
+if [[ "$mode" == texture-combined ]]; then
+  for lib in bitmap vtf; do
+    compile_tier "$lib" "$base_out/$lib" || failed=1
   done
 fi
 printf 'check\tresult\n' > "$base_out/link-summary.tsv"
@@ -171,6 +182,67 @@ if command -v pkg-config >/dev/null &&
    PKG_CONFIG_LIBDIR="$DEVKITPRO/portlibs/switch/lib/pkgconfig" pkg-config --exists sdl2; then
   read -r -a sdl <<< "$(PKG_CONFIG_LIBDIR="$DEVKITPRO/portlibs/switch/lib/pkgconfig" pkg-config --static --libs sdl2)"
 fi
+# Texture closure is scoped to CPU bitmap/VTF, not renderer dependencies.
+if [[ "$mode" == texture-combined ]]; then
+  texture_archives=("$tmp/libvtf.a" "$tmp/libbitmap.a")
+  archives=("${texture_archives[@]}" "$tmp/libmathlib.a" "$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/texture-combined.o" > "$base_out/texture-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/texture-combined.o" > "$base_out/texture-undefined.txt"
+    printf 'texture-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'texture-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/texture-relocatable.log"
+    failed=1
+  fi
+  "${prefix}nm" -g --defined-only -P "${texture_archives[@]}" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/texture-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/texture-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then echo "No texture symbol roots" >&2; exit 1; fi
+  for check in texture-smoke texture-export-closure; do
+    extra=()
+    if [[ "$check" == texture-export-closure ]]; then extra=("${roots[@]}"); fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -Wl,-u,g_FileSystem_Stdio "-DXOF_REVISION=\"$(git -C "$repo_root" rev-parse --short HEAD)\"" \
+        "$repo_root/tests/texture_runtime.cpp" -Wl,--gc-sections "${extra[@]}" -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -Wl,-Map,"$base_out/$check.map" -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == texture-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/texture-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/texture-required-symbols.txt" "$base_out/texture-linked-symbols.txt" > "$base_out/texture-missing-symbols.txt"
+        if [[ -s "$base_out/texture-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing roots)\n' "$check" >> "$base_out/link-summary.tsv"
+          head -n 100 "$base_out/texture-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if (( failed == 0 )); then
+    if elf2nro "$tmp/texture-smoke.elf" "$tmp/texture-runtime.nro" > "$base_out/texture-package.log" 2>&1 && test -s "$tmp/texture-runtime.nro"; then
+      printf 'texture-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+      if [[ -n "$local_nro" ]]; then
+        mkdir -p "$(dirname "$local_nro")"
+        cp "$tmp/texture-runtime.nro" "$local_nro"
+      fi
+    else
+      printf 'texture-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+      cat "$base_out/texture-package.log"
+      failed=1
+    fi
+  else
+    printf 'texture-runtime-package\tBLOCKED\n' >> "$base_out/link-summary.tsv"
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
 # Combined physics closure: six physics archives plus all seven validated
 # foundation/math archives. Never suppress unresolved references.
 if [[ "$mode" == physics-combined ]]; then
