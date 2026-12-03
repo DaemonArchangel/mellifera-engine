@@ -1,4 +1,8 @@
-# Hidden-Engine — development and handoff
+# Mellifera Engine — development and handoff
+
+## Current repository identity — 2026-12-03
+
+Canonical engine: https://github.com/DaemonArchangel/mellifera-engine. Game: https://github.com/DaemonArchangel/hidden-nx (lowercase repository slug; same Hidden-NX game project). The engine was previously XOF-Engine and Hidden-Engine. This is a naming migration only; history, upstream revision, architecture, private CI build policy and stock-clock goals remain unchanged. All 30 synchronous filesystem hardware checks passed at 7fd4b95. Historical names and logs below are intentionally preserved. New build artifacts, SD test paths and workflow names use mellifera-engine; internal xof namespace and XOF_* source adaptation macros remain stable. Next: asynchronous I/O and VPK archive runtime validation after rename CI passes.
 
 ## 2026-12-02 — Engine selection
 

@@ -22,10 +22,10 @@ static void sdl_error(const char *stage) {
     fprintf(logfile, "%s: %s\n", stage, SDL_GetError()); fflush(logfile);
 }
 int main(void) {
-    mkdir("sdmc:/switch/hidden-engine-av-probe", 0777);
-    logfile = fopen("sdmc:/switch/hidden-engine-av-probe/hidden-engine-av-probe.log", "w");
+    mkdir("sdmc:/switch/mellifera-engine-av-probe", 0777);
+    logfile = fopen("sdmc:/switch/mellifera-engine-av-probe/mellifera-engine-av-probe.log", "w");
     if (!logfile) return 1;
-    fprintf(logfile, "Hidden-Engine AV probe / %s\n", XOF_REVISION); fflush(logfile);
+    fprintf(logfile, "Mellifera Engine AV probe / %s\n", XOF_REVISION); fflush(logfile);
     SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER) != 0) {
         sdl_error("SDL_Init"); check("SDL initialization", 0); fclose(logfile); return 1;
@@ -35,7 +35,7 @@ int main(void) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_Window *win = SDL_CreateWindow("Hidden-Engine AV probe", SDL_WINDOWPOS_UNDEFINED,
+    SDL_Window *win = SDL_CreateWindow("Mellifera Engine AV probe", SDL_WINDOWPOS_UNDEFINED,
         SDL_WINDOWPOS_UNDEFINED, 1280, 720, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN);
     SDL_GLContext ctx = win ? SDL_GL_CreateContext(win) : NULL;
     check("SDL window", win != NULL);

@@ -7,13 +7,13 @@ PORTLIBS := $(DEVKITPRO)/portlibs/switch
 SDL_CONFIG := $(PORTLIBS)/bin/sdl2-config
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 CFLAGS := -O2 -g -Wall -Wextra $(ARCH) -D__SWITCH__ -I$(DEVKITPRO)/libnx/include -I$(PORTLIBS)/include $(shell $(SDL_CONFIG) --cflags) -DXOF_REVISION=\"$(REVISION)\"
-LDFLAGS := $(ARCH) -specs=$(DEVKITPRO)/libnx/switch.specs -Wl,-Map,hidden-engine-av-probe.map -L$(PORTLIBS)/lib -L$(DEVKITPRO)/libnx/lib
+LDFLAGS := $(ARCH) -specs=$(DEVKITPRO)/libnx/switch.specs -Wl,-Map,mellifera-engine-av-probe.map -L$(PORTLIBS)/lib -L$(DEVKITPRO)/libnx/lib
 LIBS := $(shell $(SDL_CONFIG) --libs) -lEGL -lGLESv2 -lglapi -ldrm_nouveau -lnx -lm
 .PHONY: all
-all: hidden-engine-av-probe.nro
-hidden-engine-av-probe.o: main.c
+all: mellifera-engine-av-probe.nro
+mellifera-engine-av-probe.o: main.c
 	$(CC) $(CFLAGS) -c $< -o $@
-hidden-engine-av-probe.elf: hidden-engine-av-probe.o
+mellifera-engine-av-probe.elf: mellifera-engine-av-probe.o
 	$(CC) $(LDFLAGS) $< $(LIBS) -o $@
-hidden-engine-av-probe.nro: hidden-engine-av-probe.elf
+mellifera-engine-av-probe.nro: mellifera-engine-av-probe.elf
 	elf2nro $< $@

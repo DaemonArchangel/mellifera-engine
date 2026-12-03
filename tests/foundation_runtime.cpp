@@ -79,8 +79,8 @@ unsigned run(FILE* log) {
 }
 int main() {
     consoleInit(nullptr);
-    mkdir("sdmc:/switch/hidden-engine-foundation-runtime",0777);
-    FILE* log=std::fopen("sdmc:/switch/hidden-engine-foundation-runtime/hidden-engine-foundation-runtime.log","w");
+    mkdir("sdmc:/switch/mellifera-engine-foundation-runtime",0777);
+    FILE* log=std::fopen("sdmc:/switch/mellifera-engine-foundation-runtime/mellifera-engine-foundation-runtime.log","w");
     unsigned failures=1;
     if(log){failures=run(log);std::fclose(log);}else std::puts("FAIL: SD log open");
     std::puts("Press + to exit.");

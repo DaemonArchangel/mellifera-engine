@@ -1,4 +1,4 @@
-# Hidden Engine
+# Mellifera Engine
 
 Native Horizon OS / AArch64 porting project for Nintendo Switch, targeting nillerusr's Source Engine implementation as the technical upstream: https://github.com/nillerusr/source-engine.
 

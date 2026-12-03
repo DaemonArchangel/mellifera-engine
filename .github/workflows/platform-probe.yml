@@ -1,4 +1,4 @@
-name: Hidden-Engine native platform probe
+name: Mellifera Engine native platform probe
 on:
   push:
     branches: [main]
@@ -18,18 +18,18 @@ jobs:
           set -euxo pipefail
           export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$PATH"
           make -C probe REVISION="$GITHUB_SHA"
-          test -s probe/hidden-engine-probe.nro
-          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h probe/hidden-engine-probe.elf | tee probe/elf-header.txt
+          test -s probe/mellifera-engine-probe.nro
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h probe/mellifera-engine-probe.elf | tee probe/elf-header.txt
           grep -q AArch64 probe/elf-header.txt
           "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc" --version > probe/toolchain.txt
-          sha256sum probe/hidden-engine-probe.nro > probe/sha256.txt
+          sha256sum probe/mellifera-engine-probe.nro > probe/sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: hidden-engine-probe
+          name: mellifera-engine-probe
           path: |
-            probe/hidden-engine-probe.nro
-            probe/hidden-engine-probe.elf
-            probe/hidden-engine-probe.map
+            probe/mellifera-engine-probe.nro
+            probe/mellifera-engine-probe.elf
+            probe/mellifera-engine-probe.map
             probe/elf-header.txt
             probe/toolchain.txt
             probe/sha256.txt

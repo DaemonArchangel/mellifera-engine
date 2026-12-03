@@ -1,4 +1,4 @@
-name: Hidden-Engine native module registry
+name: Mellifera Engine native module registry
 on:
   push:
     branches: [main]
@@ -12,8 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror platform/module_registry.cpp module-probe/main.cpp -o /tmp/hidden-engine-module-test
-          /tmp/hidden-engine-module-test
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror platform/module_registry.cpp module-probe/main.cpp -o /tmp/mellifera-engine-module-test
+          /tmp/mellifera-engine-module-test
   switch:
     needs: host
     runs-on: ubuntu-latest
@@ -26,13 +26,13 @@ jobs:
           set -euxo pipefail
           export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$PATH"
           make -C module-probe REVISION="$GITHUB_SHA"
-          test -s module-probe/hidden-engine-module-probe.nro
-          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h module-probe/hidden-engine-module-probe.elf > module-probe/elf-header.txt
+          test -s module-probe/mellifera-engine-module-probe.nro
+          "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-readelf" -h module-probe/mellifera-engine-module-probe.elf > module-probe/elf-header.txt
           grep -q AArch64 module-probe/elf-header.txt
-          sha256sum module-probe/hidden-engine-module-probe.nro > module-probe/sha256.txt
+          sha256sum module-probe/mellifera-engine-module-probe.nro > module-probe/sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: hidden-engine-module-probe
+          name: mellifera-engine-module-probe
           path: |
             module-probe/*.nro
             module-probe/*.elf

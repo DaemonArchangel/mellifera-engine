@@ -10,9 +10,9 @@ local_nro=""
 if [[ $# -gt 3 ]]; then
   [[ "$mode" == combined || "$mode" == filesystem-combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    [[ "${HIDDEN_ENGINE_PRIVATE_CI:-}" == true ]] || { echo "NRO export requires private CI" >&2; exit 2; }
+    [[ "${MELLIFERA_ENGINE_PRIVATE_CI:-}" == true ]] || { echo "NRO export requires private CI" >&2; exit 2; }
   else
-    [[ "${HIDDEN_ENGINE_AUTHORIZED_LOCAL_NRO:-${XOF_AUTHORIZED_LOCAL_NRO:-0}}" == 1 ]] || { echo "Local export requires explicit opt-in" >&2; exit 2; }
+    [[ "${MELLIFERA_ENGINE_AUTHORIZED_LOCAL_NRO:-${HIDDEN_ENGINE_AUTHORIZED_LOCAL_NRO:-${XOF_AUTHORIZED_LOCAL_NRO:-0}}}" == 1 ]] || { echo "Local export requires explicit opt-in" >&2; exit 2; }
   fi
   local_nro="$(realpath -m "$4")"
   [[ "$local_nro" == *.nro ]] || { echo "Expected .nro output path" >&2; exit 2; }
@@ -91,13 +91,13 @@ else
   support_files=()
 fi
   for support in "${support_files[@]}"; do
-    log="$out/hidden-engine-$support.log"
-    if "${prefix}g++" -std=gnu++11 "${flags[@]}" -c "$repo_root/platform/$support.cpp" -o "$tmp/$tier/hidden-engine-$support.o" > "$log" 2>&1 &&
-       "${prefix}readelf" -h "$tmp/$tier/hidden-engine-$support.o" >> "$log" 2>&1 && grep -q AArch64 "$log"; then
-      printf 'hidden-engine-%s\tPASS\n' "$support" >> "$out/summary.tsv"
-      objects+=("$tmp/$tier/hidden-engine-$support.o")
+    log="$out/mellifera-engine-$support.log"
+    if "${prefix}g++" -std=gnu++11 "${flags[@]}" -c "$repo_root/platform/$support.cpp" -o "$tmp/$tier/mellifera-engine-$support.o" > "$log" 2>&1 &&
+       "${prefix}readelf" -h "$tmp/$tier/mellifera-engine-$support.o" >> "$log" 2>&1 && grep -q AArch64 "$log"; then
+      printf 'mellifera-engine-%s\tPASS\n' "$support" >> "$out/summary.tsv"
+      objects+=("$tmp/$tier/mellifera-engine-$support.o")
     else
-      printf 'hidden-engine-%s\tFAIL\n' "$support" >> "$out/summary.tsv"
+      printf 'mellifera-engine-%s\tFAIL\n' "$support" >> "$out/summary.tsv"
       cat "$log"
       failed=1
     fi

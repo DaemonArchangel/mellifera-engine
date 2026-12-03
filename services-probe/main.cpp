@@ -1,4 +1,4 @@
-// Standalone original Hidden-Engine platform test; no upstream engine code.
+// Standalone original Mellifera Engine platform test; no upstream engine code.
 #include <switch.h>
 #include <pthread.h>
 #include <sys/stat.h>
@@ -55,7 +55,7 @@ unsigned run(FILE* log) {
         consoleUpdate(nullptr);
     };
     std::fprintf(log,"revision=%s\n",XOF_REVISION);
-    std::printf("Hidden-Engine platform services\n");
+    std::printf("Mellifera Engine platform services\n");
     check("ARM64 pointers",sizeof(void*)==8);
     volatile int32_t v=3;
     check("32-bit atomic return semantics",a::increment(&v)==4 && a::decrement(&v)==3 &&
@@ -191,8 +191,8 @@ unsigned run(FILE* log) {
 }
 int main() {
     consoleInit(nullptr);
-    mkdir("sdmc:/switch/hidden-engine-services-probe",0777);
-    FILE* log=std::fopen("sdmc:/switch/hidden-engine-services-probe/hidden-engine-services-probe.log","w");
+    mkdir("sdmc:/switch/mellifera-engine-services-probe",0777);
+    FILE* log=std::fopen("sdmc:/switch/mellifera-engine-services-probe/mellifera-engine-services-probe.log","w");
     unsigned failures=1;
     if(log) { failures=run(log);std::fclose(log); }
     else std::puts("FAIL: log open");

@@ -14,9 +14,9 @@
 #define XOF_REVISION "unknown"
 #endif
 namespace {
-constexpr const char* root="sdmc:/switch/hidden-engine-filesystem-runtime";
-constexpr const char* file="hidden-engine-fs-fixture.bin";
-constexpr const char* full="sdmc:/switch/hidden-engine-filesystem-runtime/hidden-engine-fs-fixture.bin";
+constexpr const char* root="sdmc:/switch/mellifera-engine-filesystem-runtime";
+constexpr const char* file="mellifera-engine-fs-fixture.bin";
+constexpr const char* full="sdmc:/switch/mellifera-engine-filesystem-runtime/mellifera-engine-fs-fixture.bin";
 constexpr const char* pathid="HIDDEN_TEST";
 constexpr unsigned char payload[]={0x48,0x49,0x44,0x44,0x45,0x4e,0,0xff,0x12,0x34,0x56,0x78};
 FILE* log_file=nullptr;
@@ -33,7 +33,7 @@ void run(){
     check("Native fixture creation",fixture);
     if(!fixture){if(f)std::remove(full);return;}
     stage("Source command line");
-    CommandLine()->CreateCmdLine("hidden-engine -noasync");
+    CommandLine()->CreateCmdLine("mellifera-engine -noasync");
     check("Synchronous baseline selected",CommandLine()->FindParm("-noasync")!=0);
     stage("Filesystem interfaces");
     int status=-1;auto factory=Sys_GetFactoryThis();
@@ -53,7 +53,7 @@ void run(){
         char absolute[1024]={};
         V_MakeAbsolutePath(absolute,sizeof(absolute),full);
         check("Absolute path preserved",std::strcmp(absolute,full)==0);
-        V_MakeAbsolutePath(absolute,sizeof(absolute),"hidden-engine-fs-fixture.bin",root);
+        V_MakeAbsolutePath(absolute,sizeof(absolute),"mellifera-engine-fs-fixture.bin",root);
         check("Relative path joined once",std::strcmp(absolute,full)==0);
         stage("Empty search path lookup");
         check("Unregistered relative file rejected",!fs->FileExists(file,pathid));
@@ -74,7 +74,7 @@ void run(){
         check("Exact search path registered",correct_path);
         stage("Fixture existence and size");
         check("Fixture exists via search path",fs->FileExists(file,pathid));
-        check("Missing file rejected",!fs->FileExists("hidden-engine-intentionally-absent-00.bin",pathid));
+        check("Missing file rejected",!fs->FileExists("mellifera-engine-intentionally-absent-00.bin",pathid));
         stage("Source open/read/seek");
         auto h=fs->Open(file,"rb",pathid);
         check("Source Open",h!=FILESYSTEM_INVALID_HANDLE);
@@ -121,7 +121,7 @@ void run(){
 }
 int main(){
     consoleInit(nullptr);mkdir(root,0777);
-    log_file=std::fopen("sdmc:/switch/hidden-engine-filesystem-runtime/hidden-engine-filesystem-runtime.log","w");
+    log_file=std::fopen("sdmc:/switch/mellifera-engine-filesystem-runtime/mellifera-engine-filesystem-runtime.log","w");
     if(log_file){std::fprintf(log_file,"revision=%s\n",XOF_REVISION);std::fflush(log_file);run();std::fprintf(log_file,"Failures: %u\n",failures);std::fclose(log_file);}
     else{++failures;std::puts("FAIL: log open");}
     std::printf("Failures: %u\nPress + to exit.\n",failures);

@@ -29,13 +29,13 @@ int main(void) {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
-    mkdir("sdmc:/switch/hidden-engine-probe", 0777);
-    logfile = fopen("sdmc:/switch/hidden-engine-probe/hidden-engine-probe.log", "w");
-    printf("Hidden-Engine platform probe / %s\n", XOF_REVISION);
-    if (logfile) fprintf(logfile, "Hidden-Engine platform probe / %s\n", XOF_REVISION);
+    mkdir("sdmc:/switch/mellifera-engine-probe", 0777);
+    logfile = fopen("sdmc:/switch/mellifera-engine-probe/mellifera-engine-probe.log", "w");
+    printf("Mellifera Engine platform probe / %s\n", XOF_REVISION);
+    if (logfile) fprintf(logfile, "Mellifera Engine platform probe / %s\n", XOF_REVISION);
     report("SD log open", logfile != NULL);
     report("64-bit pointers", sizeof(void *) == 8);
-    const char *path = "sdmc:/switch/hidden-engine-probe/.probe.tmp";
+    const char *path = "sdmc:/switch/mellifera-engine-probe/.probe.tmp";
     FILE *f = fopen(path, "wb");
     int fileok = 0;
     if (f) {

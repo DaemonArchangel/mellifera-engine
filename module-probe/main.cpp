@@ -31,8 +31,8 @@ int run(FILE* log) {
         if (log) { std::fprintf(log, "%s: %s\n", pass ? "PASS" : "FAIL", name); std::fflush(log); }
         failures += !pass;
     };
-    std::printf("Hidden-Engine module registry / %s\n", XOF_REVISION);
-    if (log) std::fprintf(log, "Hidden-Engine module registry / %s\n", XOF_REVISION);
+    std::printf("Mellifera Engine module registry / %s\n", XOF_REVISION);
+    if (log) std::fprintf(log, "Mellifera Engine module registry / %s\n", XOF_REVISION);
     using namespace xof;
     Registry r;
     check("Client registration", r.add("client", client_factory) == RegisterResult::ok);
@@ -70,8 +70,8 @@ int run(FILE* log) {
 int main() {
 #ifdef __SWITCH__
     consoleInit(nullptr);
-    mkdir("sdmc:/switch/hidden-engine-module-probe", 0777);
-    FILE* log = std::fopen("sdmc:/switch/hidden-engine-module-probe/hidden-engine-module-probe.log", "w");
+    mkdir("sdmc:/switch/mellifera-engine-module-probe", 0777);
+    FILE* log = std::fopen("sdmc:/switch/mellifera-engine-module-probe/mellifera-engine-module-probe.log", "w");
     int rc = run(log);
     if (log) std::fclose(log);
     else { std::puts("FAIL: SD log open"); rc = 1; }
