@@ -311,6 +311,35 @@ if [[ "$mode" == material-combined ]]; then
       failed=1
     fi
   done
+  # Only package after all existing gates pass; run actual factory/lifecycle on hardware.
+  if (( failed == 0 )); then
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      revision="${GITHUB_SHA:?missing Actions checkout revision}"
+    else
+      revision="$(git -C "$repo_root" rev-parse HEAD)"
+    fi
+    [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid build revision" >&2; exit 2; }
+    printf '%s\n' "$revision" > "$base_out/build-revision.txt"
+    if "${prefix}g++" "${linkflags[@]}" -DDX_TO_GL_ABSTRACTION -DMATHLIB_LIB=1 "-DXOF_REVISION=\"$revision\"" -Wl,-u,g_FileSystem_Stdio \
+        "$repo_root/tests/material_runtime.cpp" -Wl,--gc-sections -Wl,--start-group \
+        -Wl,--whole-archive "${material[@]}" "${empty[@]}" -Wl,--no-whole-archive "${foundation[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -Wl,-Map,"$base_out/material-runtime.map" -o "$tmp/material-runtime.elf" > "$base_out/material-runtime-package.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/material-runtime.elf" >> "$base_out/material-runtime-package.log" && grep -q AArch64 "$base_out/material-runtime-package.log" &&
+        elf2nro "$tmp/material-runtime.elf" "$tmp/material-runtime.nro" >> "$base_out/material-runtime-package.log" 2>&1 &&
+        test -s "$tmp/material-runtime.nro"; then
+      printf 'material-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+      if [[ -n "$local_nro" ]]; then
+        mkdir -p "$(dirname "$local_nro")"
+        cp "$tmp/material-runtime.nro" "$local_nro"
+      fi
+    else
+      printf 'material-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/material-runtime-package.log"
+      failed=1
+    fi
+  else
+    printf 'material-runtime-package\tBLOCKED\n' >> "$base_out/link-summary.tsv"
+  fi
   cat "$base_out/link-summary.tsv"
   exit "$failed"
 fi

@@ -2,7 +2,7 @@ name: Mellifera Engine MaterialSystem and headless shader linkage
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-material-link.yml', 'tools/upstream-tier-coverage.sh', 'tools/manifests/**', 'tools/apply-horizon-tier1.py', 'tools/apply-horizon-material.py', 'tests/material_factory_link.cpp', 'platform/**']
+    paths: ['.github/workflows/upstream-material-link.yml', 'tools/upstream-tier-coverage.sh', 'tools/manifests/**', 'tools/apply-horizon-tier1.py', 'tools/apply-horizon-material.py', 'tests/material_factory_link.cpp', 'tests/material_runtime.cpp', 'platform/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +35,14 @@ jobs:
           test "$(git -C "$upstream/thirdparty" rev-parse HEAD)" = c5b901ecef515ea068fa8b8a19ca5cd5353905cb
       - name: Compile and audit material and headless shader modules
         shell: bash
-        run: bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/material-link-diagnostics" material-combined
+        run: bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/material-link-diagnostics" material-combined "$GITHUB_WORKSPACE/runtime-test/mellifera-engine-material-runtime.nro"
+      - name: Upload material hardware probe
+        uses: actions/upload-artifact@v4
+        with:
+          name: mellifera-engine-material-runtime
+          path: runtime-test/mellifera-engine-material-runtime.nro
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload diagnostic logs
         if: always()
         uses: actions/upload-artifact@v4
