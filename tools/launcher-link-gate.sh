@@ -42,7 +42,9 @@ launcher_link_gate() {
     "$prefix"nm -n -C "$tmp/launcher-material.elf" > "$base_out/launcher-material-symbols.txt"
     if grep -Fq 'CreateSDLMgr()' "$base_out/launcher-material-symbols.txt" &&
        grep -Fq 'GetOpenGLEntryPoints' "$base_out/launcher-material-symbols.txt" &&
-       grep -Fq 'CMaterialSystem::Connect(' "$base_out/launcher-material-symbols.txt"; then
+       grep -Fq 'CMaterialSystem::Connect(' "$base_out/launcher-material-symbols.txt" &&
+       grep -Fq 'VStdLib_GetICVarFactory()' "$base_out/launcher-material-symbols.txt" &&
+       grep -Fq 'CCvar::QueryInterface(' "$base_out/launcher-material-symbols.txt"; then
       printf 'launcher-material-link\tPASS\n' >> "$base_out/link-summary.tsv"
     else
       printf 'launcher-material-link\tFAIL (missing retained implementations)\n' >> "$base_out/link-summary.tsv"
@@ -68,6 +70,8 @@ launcher_link_gate() {
       grep -q AArch64 "$base_out/launcher-runtime-package.log" &&
       "$prefix"nm -n -C "$tmp/launcher-runtime.elf" > "$base_out/launcher-runtime-symbols.txt" &&
       verify_material_trace_symbols "$base_out/launcher-runtime-symbols.txt" "$base_out/launcher-runtime-package.log" &&
+      grep -Fq 'VStdLib_GetICVarFactory()' "$base_out/launcher-runtime-symbols.txt" &&
+      grep -Fq 'CCvar::QueryInterface(' "$base_out/launcher-runtime-symbols.txt" &&
       elf2nro "$tmp/launcher-runtime.elf" "$tmp/launcher-runtime.nro" >> "$base_out/launcher-runtime-package.log" 2>&1 &&
       test -s "$tmp/launcher-runtime.nro"; then
     mkdir -p "$(dirname "$output")"

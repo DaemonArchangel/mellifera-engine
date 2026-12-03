@@ -47,6 +47,14 @@ void* factory(const char* name,int* status){
         if(status)*status=p?IFACE_OK:IFACE_FAILED;
         return p;
     }
+    // Explicitly reference vstdlib's real factory so its archive member and
+    // static InterfaceReg constructor are retained by the linker.
+    if(name && !Q_strcmp(name,CVAR_INTERFACE_VERSION)){
+        CreateInterfaceFn cvFactory=VStdLib_GetICVarFactory();
+        if(cvFactory)return cvFactory(name,status);
+        if(status)*status=IFACE_FAILED;
+        return nullptr;
+    }
     return Sys_GetFactoryThis()(name,status);
 }
 void* query(const char* version){
@@ -61,6 +69,8 @@ void run(){
     auto* fs=static_cast<IFileSystem*>(query(FILESYSTEM_INTERFACE_VERSION));
     auto* cv=static_cast<ICvar*>(query(CVAR_INTERFACE_VERSION));
     if(!launcher||!mat||!fs||!cv)return;
+    check("Real CVar QueryInterface identity",cv->QueryInterface(CVAR_INTERFACE_VERSION)==cv);
+    check("CVar singleton is registered in global factory",Sys_GetFactoryThis()(CVAR_INTERFACE_VERSION,nullptr)==cv);
     check("Stable real SDL singleton",factory(SDLMGR_INTERFACE_VERSION,nullptr)==launcher);
     check("Launcher QueryInterface identity",launcher->QueryInterface(SDLMGR_INTERFACE_VERSION)==launcher);
     check("No window or GL context before Init",!launcher->GetWindowRef()&&!launcher->GetMainContext());
