@@ -1,0 +1,46 @@
+name: Mellifera Engine material and texture compilation diagnostics
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/upstream-material.yml', 'tools/upstream-material-coverage.sh', 'tools/manifests/bitmap.txt', 'tools/manifests/vtf.txt', 'tools/manifests/shaderlib.txt', 'tools/manifests/materialsystem.txt', 'tools/manifests/shaderapiempty.txt', 'tools/apply-horizon-tier1.py', 'platform/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  material:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [bitmap, vtf, shaderlib, materialsystem, shaderapiempty]
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure SDL2 headers
+        run: |
+          if [ ! -f "$DEVKITPRO/portlibs/switch/include/SDL2/SDL.h" ]; then
+            dkp-pacman -Syu --noconfirm --needed switch-sdl2
+          fi
+      - name: Prepare pinned engine and thirdparty checkouts
+        shell: bash
+        run: |
+          set -euxo pipefail
+          upstream=/tmp/mellifera-engine-upstream
+          mkdir -p "$upstream"
+          git -C "$upstream" init
+          git -C "$upstream" remote add origin https://github.com/nillerusr/source-engine.git
+          git -C "$upstream" fetch --depth=1 origin 9f9a2053b7a449ec8389c3eeaad693aa113396ec
+          git -C "$upstream" checkout --detach FETCH_HEAD
+          test "$(git -C "$upstream" ls-tree HEAD thirdparty | awk '{print $3}')" = c5b901ecef515ea068fa8b8a19ca5cd5353905cb
+          git -C "$upstream" submodule update --init --depth=1 thirdparty
+          test "$(git -C "$upstream/thirdparty" rev-parse HEAD)" = c5b901ecef515ea068fa8b8a19ca5cd5353905cb
+      - name: Compile material and texture source manifest
+        shell: bash
+        run: bash tools/upstream-material-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/material-diagnostics" "${{ matrix.target }}"
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mellifera-engine-${{ matrix.target }}-coverage
+          path: material-diagnostics/
+          if-no-files-found: warn

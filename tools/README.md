@@ -51,3 +51,7 @@ After successful physics-combined CI, download mellifera-engine-physics-runtime,
 Physics runtime revision 2 retains free fall and static-floor collision, then tests two dynamic spheres and a fixed constraint. Same artifact, SD path and log. Return partial logs on crash. Diagnostic thresholds are initial broad invariants rather than a cross-platform golden trace.
 
 Physics runtime revision 3 adds generated compact collision asset serialize/deserialize round trip, ball socket and single ragdoll joint tests. Same artifact and log paths. Return crash report and partial log if execution stops. This does not test real game .PHY files or complete character ragdolls.
+
+## Material and texture diagnostics
+
+Five independent Waf-derived manifests (bitmap, vtf, shaderlib, materialsystem, shaderapiempty) compile against pinned engine and thirdparty checkouts. Logs only at this stage. Empty shader API is for headless material initialization tests, not a visible renderer. Subsequent linkage and actual GLES rendering are separate gates.
