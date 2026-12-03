@@ -8,7 +8,7 @@ case "$mode" in tier0|tier1|combined|filesystem-combined|math-combined|physics-c
 base_out="$out"
 local_nro=""
 if [[ $# -gt 3 ]]; then
-  [[ "$mode" == combined || "$mode" == filesystem-combined || "$mode" == math-combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
+  [[ "$mode" == combined || "$mode" == filesystem-combined || "$mode" == math-combined || "$mode" == physics-combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
   if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
     [[ "${MELLIFERA_ENGINE_AUTHORIZED_LOCAL_NRO:-${HIDDEN_ENGINE_AUTHORIZED_LOCAL_NRO:-${XOF_AUTHORIZED_LOCAL_NRO:-0}}}" == 1 ]] || { echo "Local export requires explicit opt-in" >&2; exit 2; }
   fi
@@ -221,6 +221,28 @@ if [[ "$mode" == physics-combined ]]; then
       failed=1
     fi
   done
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 "-DXOF_REVISION=\"$revision\"" -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/physics_runtime.cpp" -Wl,--gc-sections -Wl,--start-group -Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive \
+      "${physics_archives[@]:1}" "${foundation_archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/physics-runtime.elf" > "$base_out/physics-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/physics-runtime.elf" "$tmp/physics-runtime.nro" >> "$base_out/physics-runtime-package.log" 2>&1 &&
+      test -s "$tmp/physics-runtime.nro"; then
+    printf 'physics-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/physics-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'physics-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/physics-runtime-package.log"
+    failed=1
+  fi
   cat "$base_out/link-summary.tsv"
   exit "$failed"
 fi

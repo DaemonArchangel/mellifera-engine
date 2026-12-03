@@ -43,3 +43,7 @@ The physics workflow uses pinned engine and IVP submodule revisions and six inde
 The physics-combined matrix job builds the six physics archives together with the seven foundation/math archives, performs strict relocatable linkage and executable factory/export-closure checks. It does not yet produce a hardware NRO. Review link-summary.tsv and per-target diagnostics on failure.
 
 Combined physics selects the current Source CPhysics_Airboat implementation used by the vehicle factory; the obsolete IVP raycast-airboat translation unit remains in standalone compilation coverage but is explicitly excluded in the combined archive. The active airboat behavior is not yet hardware-tested.
+
+## Physics runtime hardware test
+
+After successful physics-combined CI, download mellifera-engine-physics-runtime, extract mellifera-engine-physics-runtime.nro into sdmc:/switch/mellifera-engine-physics-runtime/. Launch via title override at stock clocks, press + after completion, return mellifera-engine-physics-runtime.log. If it crashes, retain the log and Atmosphere crash report; report if no log was created. The probe creates synthetic objects and floor geometry in memory, no game assets. Timing includes diagnostic logging and is not a performance benchmark.

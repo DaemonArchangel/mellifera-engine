@@ -2,7 +2,7 @@ name: Mellifera Engine physics compilation diagnostics
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-physics.yml', 'tools/physics-waf-manifest.py', 'tools/upstream-physics-coverage.sh', 'tools/compile-physics-target.sh', 'tools/upstream-tier-coverage.sh', 'tools/manifests/**', 'tests/physics_link.cpp', 'tools/apply-horizon-tier1.py', 'tools/apply-horizon-physics.py', 'platform/**']
+    paths: ['.github/workflows/upstream-physics.yml', 'tools/physics-waf-manifest.py', 'tools/upstream-physics-coverage.sh', 'tools/compile-physics-target.sh', 'tools/upstream-tier-coverage.sh', 'tools/manifests/**', 'tests/physics_link.cpp', 'tests/physics_runtime.cpp', 'tools/apply-horizon-tier1.py', 'tools/apply-horizon-physics.py', 'platform/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,10 +39,18 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ matrix.target }}" == physics-combined ]]; then
-            bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/physics-diagnostics" physics-combined
+            bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/physics-diagnostics" physics-combined "$GITHUB_WORKSPACE/runtime-test/mellifera-engine-physics-runtime.nro"
           else
             bash tools/upstream-physics-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/physics-diagnostics" "${{ matrix.target }}"
           fi
+      - name: Upload physics hardware test
+        if: matrix.target == 'physics-combined'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mellifera-engine-physics-runtime
+          path: runtime-test/mellifera-engine-physics-runtime.nro
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload diagnostic logs
         if: always()
         uses: actions/upload-artifact@v4
