@@ -76,20 +76,18 @@ jobs:
           git -C /tmp/mellifera-engine-upstream checkout --detach FETCH_HEAD
       - name: Compile complete upstream source manifest
         shell: bash
-        env:
-          MELLIFERA_ENGINE_PRIVATE_CI: ${{ github.event.repository.private }}
         run: |
-          if [[ "${{ matrix.tier }}" == combined && "$MELLIFERA_ENGINE_PRIVATE_CI" == true ]]; then
-            bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/coverage-diagnostics" combined "$GITHUB_WORKSPACE/private-test/mellifera-engine-foundation-runtime.nro"
+          if [[ "${{ matrix.tier }}" == combined ]]; then
+            bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/coverage-diagnostics" combined "$GITHUB_WORKSPACE/runtime-test/mellifera-engine-foundation-runtime.nro"
           else
             bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/coverage-diagnostics" "${{ matrix.tier }}"
           fi
-      - name: Upload private foundation hardware test
-        if: matrix.tier == 'combined' && github.event.repository.private == true
+      - name: Upload foundation hardware test
+        if: matrix.tier == 'combined'
         uses: actions/upload-artifact@v4
         with:
           name: mellifera-engine-foundation-runtime
-          path: private-test/mellifera-engine-foundation-runtime.nro
+          path: runtime-test/mellifera-engine-foundation-runtime.nro
           if-no-files-found: error
           retention-days: 7
       - name: Upload diagnostics only

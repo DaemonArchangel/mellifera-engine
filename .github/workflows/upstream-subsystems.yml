@@ -33,42 +33,36 @@ jobs:
           git -C /tmp/mellifera-engine-upstream checkout --detach FETCH_HEAD
       - name: Compile subsystem
         shell: bash
-        env:
-          MELLIFERA_ENGINE_PRIVATE_CI: ${{ github.event.repository.private }}
         run: |
           if [[ "${{ matrix.library }}" == filesystem-combined ]]; then
-            if [[ "$MELLIFERA_ENGINE_PRIVATE_CI" == true ]]; then
-              bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/subsystem-diagnostics" filesystem-combined "$GITHUB_WORKSPACE/private-test/mellifera-engine-filesystem-runtime.nro"
-            else
-              bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/subsystem-diagnostics" filesystem-combined
-            fi
+            bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/subsystem-diagnostics" filesystem-combined "$GITHUB_WORKSPACE/runtime-test/mellifera-engine-filesystem-runtime.nro"
           else
             bash tools/upstream-subsystem-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/subsystem-diagnostics" "${{ matrix.library }}"
           fi
-      - name: Upload private filesystem runtime test
-        if: matrix.library == 'filesystem-combined' && github.event.repository.private == true
+      - name: Upload filesystem runtime test
+        if: matrix.library == 'filesystem-combined'
         uses: actions/upload-artifact@v4
         with:
           name: mellifera-engine-filesystem-runtime
-          path: private-test/mellifera-engine-filesystem-runtime.nro
+          path: runtime-test/mellifera-engine-filesystem-runtime.nro
           if-no-files-found: error
           retention-days: 7
-      - name: Upload private asset runtime tests
-        if: matrix.library == 'filesystem-combined' && github.event.repository.private == true
+      - name: Upload asset runtime tests
+        if: matrix.library == 'filesystem-combined'
         uses: actions/upload-artifact@v4
         with:
           name: mellifera-engine-asset-runtime
           path: |
-            private-test/mellifera-engine-async-runtime.nro
-            private-test/mellifera-engine-vpk-runtime.nro
+            runtime-test/mellifera-engine-async-runtime.nro
+            runtime-test/mellifera-engine-vpk-runtime.nro
           if-no-files-found: error
           retention-days: 7
-      - name: Upload private BSP runtime test
-        if: matrix.library == 'filesystem-combined' && github.event.repository.private == true
+      - name: Upload BSP runtime test
+        if: matrix.library == 'filesystem-combined'
         uses: actions/upload-artifact@v4
         with:
           name: mellifera-engine-bsp-runtime
-          path: private-test/mellifera-engine-bsp-runtime.nro
+          path: runtime-test/mellifera-engine-bsp-runtime.nro
           if-no-files-found: error
           retention-days: 7
       - name: Upload diagnostic logs only

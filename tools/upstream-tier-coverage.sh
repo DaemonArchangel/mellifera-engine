@@ -3,15 +3,13 @@
 set -euo pipefail
 src="$(realpath "${1:?upstream checkout required}")"
 out="$(realpath -m "${2:?diagnostic directory required}")"
-mode="${3:?tier0, tier1, combined or filesystem-combined required}"
+mode="${3:?tier0, tier1, combined, filesystem-combined or math-combined required}"
 case "$mode" in tier0|tier1|combined|filesystem-combined|math-combined) ;; *) exit 2;; esac
 base_out="$out"
 local_nro=""
 if [[ $# -gt 3 ]]; then
-  [[ "$mode" == combined || "$mode" == filesystem-combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
-  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    [[ "${MELLIFERA_ENGINE_PRIVATE_CI:-}" == true ]] || { echo "NRO export requires private CI" >&2; exit 2; }
-  else
+  [[ "$mode" == combined || "$mode" == filesystem-combined || "$mode" == math-combined ]] || { echo "NRO export requires combined mode" >&2; exit 2; }
+  if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
     [[ "${MELLIFERA_ENGINE_AUTHORIZED_LOCAL_NRO:-${HIDDEN_ENGINE_AUTHORIZED_LOCAL_NRO:-${XOF_AUTHORIZED_LOCAL_NRO:-0}}}" == 1 ]] || { echo "Local export requires explicit opt-in" >&2; exit 2; }
   fi
   local_nro="$(realpath -m "$4")"
@@ -222,6 +220,27 @@ if [[ "$mode" == math-combined ]]; then
     printf 'math-unpruned-audit\tFAIL (non-gating full-platform audit)\n' >> "$base_out/link-summary.tsv"
     tail -n 100 "$base_out/math-unpruned.log"
   fi
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" -I"$src/mathlib" "-DXOF_REVISION=\"$revision\"" \
+      "$repo_root/tests/mathlib_runtime.cpp" -Wl,--gc-sections -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/math-runtime.elf" > "$base_out/math-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/math-runtime.elf" "$tmp/math-runtime.nro" >> "$base_out/math-runtime-package.log" 2>&1 &&
+      test -s "$tmp/math-runtime.nro"; then
+    printf 'math-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/math-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'math-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-runtime-package.log"
+    failed=1
+  fi
   cat "$base_out/link-summary.tsv"
   exit "$failed"
 fi
@@ -340,7 +359,7 @@ if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sect
   if [[ -n "$local_nro" && "$failed" == 0 ]]; then
     mkdir -p "$(dirname "$local_nro")"
     cp "$tmp/foundation-runtime.nro" "$local_nro"
-    echo "Private test NRO: $local_nro"
+    echo "Test NRO: $local_nro"
   fi
 else
   printf 'foundation-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"

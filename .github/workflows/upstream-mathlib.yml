@@ -2,7 +2,7 @@ name: Mellifera Engine math library diagnostics
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-mathlib.yml', 'tools/upstream-subsystem-coverage.sh', 'tools/upstream-tier-coverage.sh', 'tools/manifests/mathlib.txt', 'tools/apply-horizon-tier1.py', 'tests/mathlib_link.cpp', 'platform/**']
+    paths: ['.github/workflows/upstream-mathlib.yml', 'tools/upstream-subsystem-coverage.sh', 'tools/upstream-tier-coverage.sh', 'tools/manifests/mathlib.txt', 'tools/apply-horizon-tier1.py', 'tests/mathlib_link.cpp', 'tests/mathlib_runtime.cpp', 'platform/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,10 +35,18 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ matrix.mode }}" == math-combined ]]; then
-            bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/math-diagnostics" math-combined
+            bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/math-diagnostics" math-combined "$GITHUB_WORKSPACE/runtime-test/mellifera-engine-math-runtime.nro"
           else
             bash tools/upstream-subsystem-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/math-diagnostics" mathlib
           fi
+      - name: Upload MathLib hardware test
+        if: matrix.mode == 'math-combined'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mellifera-engine-math-runtime
+          path: runtime-test/mellifera-engine-math-runtime.nro
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload diagnostic logs only
         if: always()
         uses: actions/upload-artifact@v4
