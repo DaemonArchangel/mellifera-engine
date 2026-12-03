@@ -160,3 +160,14 @@ edit("public/tier0/threadtools.h",
 edit("tier0/threadtools.cpp",
      "#elif defined(POSIX)\n\tint iResult = pthread_kill( OS_TO_PTHREAD(uThreadId), 0 );",
      "#elif defined(XOF_HORIZON)\n    return xof::horizon::is_registered_thread_running(reinterpret_cast<void*>(static_cast<uintptr_t>(uThreadId)));\n#elif defined(POSIX)\n\tint iResult = pthread_kill( OS_TO_PTHREAD(uThreadId), 0 );")
+
+# Horizon mount paths are absolute even though their prefix is longer than a
+# Windows drive letter. Use the same predicate everywhere through strtools.
+edit("tier1/strtools.cpp",
+     "bool V_IsAbsolutePath( const char *pStr )\n{",
+     "#if defined(XOF_HORIZON)\n#include \"horizon_paths.hpp\"\n#endif\nbool V_IsAbsolutePath( const char *pStr )\n{\n#if defined(XOF_HORIZON)\n    if (xof::horizon::is_device_absolute(pStr)) return true;\n#endif")
+# Only the absolute-path iterator constructor initializes the synthetic entry.
+# Relative lookups and enumeration with no search paths must return no match.
+edit("filesystem/basefilesystem.cpp",
+     "\treturn &m_EmptySearchPath;\n}\n\n\n//-----------------------------------------------------------------------------\n// Purpose: \n//-----------------------------------------------------------------------------\nCBaseFileSystem::CSearchPath *CBaseFileSystem::CSearchPathsIterator::GetNext()",
+     "#if defined(XOF_HORIZON)\n    return m_EmptySearchPath.m_pPathIDInfo ? &m_EmptySearchPath : NULL;\n#else\n\treturn &m_EmptySearchPath;\n#endif\n}\n\n\n//-----------------------------------------------------------------------------\n// Purpose: \n//-----------------------------------------------------------------------------\nCBaseFileSystem::CSearchPath *CBaseFileSystem::CSearchPathsIterator::GetNext()")

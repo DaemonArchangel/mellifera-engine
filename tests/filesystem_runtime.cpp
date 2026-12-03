@@ -9,6 +9,7 @@
 #include "tier0/icommandline.h"
 #include "tier0/platform.h"
 #include "tier1/utlbuffer.h"
+#include "tier1/strtools.h"
 #ifndef XOF_REVISION
 #define XOF_REVISION "unknown"
 #endif
@@ -46,11 +47,31 @@ void run(){
         if(connected){stage("Filesystem Init");initialized=fs->Init()==INIT_OK;check("Filesystem Init",initialized);}
     }
     if(initialized){
+        stage("Source path classification");
+        check("Horizon SD and RomFS absolute roots",V_IsAbsolutePath(full)&&V_IsAbsolutePath("sdmc:/")&&V_IsAbsolutePath("romfs:/assets/test.bin"));
+        check("Relative paths remain relative",!V_IsAbsolutePath("materials/test.vmt")&&!V_IsAbsolutePath("name:relative"));
+        char absolute[1024]={};
+        V_MakeAbsolutePath(absolute,sizeof(absolute),full);
+        check("Absolute path preserved",std::strcmp(absolute,full)==0);
+        V_MakeAbsolutePath(absolute,sizeof(absolute),"hidden-engine-fs-fixture.bin",root);
+        check("Relative path joined once",std::strcmp(absolute,full)==0);
+        stage("Empty search path lookup");
+        check("Unregistered relative file rejected",!fs->FileExists(file,pathid));
+        stage("Absolute Source open");
+        auto direct=fs->Open(full,"rb",nullptr);
+        check("Absolute Source open",direct!=FILESYSTEM_INVALID_HANDLE);
+        if(direct!=FILESYSTEM_INVALID_HANDLE){
+            unsigned char data[sizeof(payload)]={};
+            check("Absolute Source read",fs->Read(data,sizeof(data),direct)==sizeof(data)&&std::memcmp(data,payload,sizeof(data))==0);
+            fs->Close(direct);
+        }
         stage("Search path registration");
         fs->AddSearchPath(root,pathid,PATH_ADD_TO_HEAD);
         char search[1024]={};int len=fs->GetSearchPath(pathid,false,search,sizeof(search));
         std::fprintf(log_file,"search_path=%s length=%d\n",search,len);std::fflush(log_file);
-        check("Search path registered",len>0&&search[0]!=0);
+        char expected[1024]={};std::snprintf(expected,sizeof(expected),"%s/",root);
+        bool correct_path=std::strcmp(search,expected)==0 && len==static_cast<int>(std::strlen(expected)+1);
+        check("Exact search path registered",correct_path);
         stage("Fixture existence and size");
         check("Fixture exists via search path",fs->FileExists(file,pathid));
         check("Missing file rejected",!fs->FileExists("hidden-engine-intentionally-absent-00.bin",pathid));
@@ -72,7 +93,7 @@ void run(){
         check("Source ReadFile",fs->ReadFile(file,pathid,buf)&&buf.TellPut()==sizeof(payload)&&std::memcmp(buf.Base(),payload,sizeof(payload))==0);
         stage("Source write roundtrip");
         // Only modify our own fixture, using the registered test search path.
-        h=fs->Open(file,"wb",pathid);
+        h=correct_path?fs->Open(file,"wb",pathid):FILESYSTEM_INVALID_HANDLE;
         check("Source write open",h!=FILESYSTEM_INVALID_HANDLE);
         if(h!=FILESYSTEM_INVALID_HANDLE){
             const unsigned char replacement[]={0x4e,0x58,0x00,0xa5};
@@ -83,7 +104,15 @@ void run(){
             check("Source write verified by native stdio",wrote&&equal);
         }
         stage("Search path removal");fs->RemoveSearchPaths(pathid);
+        check("RemoveSearchPaths returned",true);
+        stage("Post-removal search path enumeration");
+        std::memset(search,0,sizeof(search));
+        len=fs->GetSearchPath(pathid,false,search,sizeof(search));
+        check("Search path list empty",len==1&&search[0]==0);
+        stage("Post-removal relative existence");
         check("Search path removed",!fs->FileExists(file,pathid));
+        stage("Post-removal absolute existence");
+        check("Absolute fixture remains accessible",fs->FileExists(full,nullptr));
         stage("Filesystem Shutdown");fs->Shutdown();check("Filesystem Shutdown returned",true);
     }
     if(connected){stage("Filesystem Disconnect");fs->Disconnect();check("Filesystem Disconnect returned",true);}
