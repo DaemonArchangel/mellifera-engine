@@ -1,0 +1,42 @@
+name: Mellifera Engine SDL launcher compile diagnostics
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/upstream-launcher-coverage.yml', 'tools/upstream-launcher-coverage.sh', 'tools/apply-horizon-tier1.py', 'platform/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  launcher:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate shell syntax
+        run: bash -n tools/upstream-launcher-coverage.sh
+      - name: Ensure SDL2 headers
+        run: |
+          if [ ! -f "$DEVKITPRO/portlibs/switch/include/SDL2/SDL.h" ]; then
+            dkp-pacman -Syu --noconfirm --needed switch-sdl2
+          fi
+      - name: Prepare pinned upstream
+        shell: bash
+        run: |
+          set -euxo pipefail
+          upstream=/tmp/mellifera-launcher-upstream
+          mkdir -p "$upstream"
+          git -C "$upstream" init
+          git -C "$upstream" remote add origin https://github.com/nillerusr/source-engine.git
+          git -C "$upstream" fetch --depth=1 origin 9f9a2053b7a449ec8389c3eeaad693aa113396ec
+          git -C "$upstream" checkout --detach FETCH_HEAD
+          git -C "$upstream" submodule update --init --depth=1 thirdparty
+          test "$(git -C "$upstream/thirdparty" rev-parse HEAD)" = c5b901ecef515ea068fa8b8a19ca5cd5353905cb
+      - name: Compile real SDL launcher manager
+        run: bash tools/upstream-launcher-coverage.sh /tmp/mellifera-launcher-upstream "$GITHUB_WORKSPACE/launcher-diagnostics"
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mellifera-engine-launcher-coverage
+          path: launcher-diagnostics/
+          if-no-files-found: warn
