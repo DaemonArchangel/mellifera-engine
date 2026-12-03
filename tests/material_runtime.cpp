@@ -17,6 +17,10 @@
 #include "source_module_adapter.hpp"
 void* MelliferaEmptyShaderFactory(const char*, int*);
 void* ShaderFactory(const char*, int*);
+bool MelliferaStartTextureWorkers();
+bool MelliferaStopTextureWorkers();
+unsigned MelliferaTextureWorkerCount();
+unsigned MelliferaRunningTextureWorkers();
 extern "C" bool mellifera_exit_arm(const char*);
 extern "C" void mellifera_exit_marker(const char*);
 extern "C" void mellifera_exit_begin();
@@ -41,6 +45,8 @@ void* query(CreateInterfaceFn f,const char* version){
     return check(version,p&&rc==IFACE_OK)?p:nullptr;
 }
 void run(){
+    stage("Cold texture worker ownership");
+    check("No texture workers before MaterialSystem Init",MelliferaTextureWorkerCount()==0&&MelliferaRunningTextureWorkers()==0);
     stage("Command line and MathLib");
     CommandLine()->CreateCmdLine("mellifera-engine-material-runtime");
     MathLib_Init(2.2f,2.2f,0.0f,2,false,false,false,false);
@@ -108,6 +114,16 @@ void run(){
                 mgr->Disconnect();
             }
         }
+    }
+    stage("Actual texture worker start and join");
+    for(unsigned cycle=0;cycle<2;++cycle){
+        if(!check("Start both texture workers",MelliferaStartTextureWorkers()))break;
+        check("Two owned worker handles",MelliferaTextureWorkerCount()==2);
+        for(unsigned retry=0;retry<200&&MelliferaRunningTextureWorkers()!=2;++retry)
+            svcSleepThread(1000000);
+        check("Both actual worker entrypoints running",MelliferaRunningTextureWorkers()==2);
+        check("Join both texture workers",MelliferaStopTextureWorkers());
+        if(!check("No remaining worker handles or running workers",MelliferaTextureWorkerCount()==0&&MelliferaRunningTextureWorkers()==0))break;
     }
     stage("Named module unload");Sys_UnloadModule(module);
     check("Global MaterialSystem survives unload",global(MATERIAL_SYSTEM_INTERFACE_VERSION,nullptr)==mat);
