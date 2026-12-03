@@ -7,6 +7,7 @@
 #include "tier0/icommandline.h"
 #include "mathlib/mathlib.h"
 #include "vphysics_interface.h"
+#include "vphysics/constraints.h"
 #ifndef XOF_REVISION
 #define XOF_REVISION "unknown"
 #endif
@@ -127,6 +128,68 @@ void collision_test(IPhysics* physics,IPhysicsCollision* collision,int material)
     }
     stage("Release floor collision shape");collision->DestroyCollide(shape);check("Collision shape release returned",true);
 }
+void pair_test(IPhysics* physics,int material,bool fixed){
+    stage(fixed?"Fixed constraint environment":"Dynamic collision environment");
+    auto* env=physics->CreateEnvironment();
+    check("Pair environment created",env!=nullptr);if(!env)return;
+    env->SetGravity(Vector(0,0,0));env->SetSimulationTimestep(1.f/60.f);
+    auto pa=params("mellifera_pair_a"),pb=params("mellifera_pair_b");
+    // Disable collisions only for the constrained pair to isolate its solver.
+    pa.enableCollisions=pb.enableCollisions=!fixed;
+    stage("Create two dynamic spheres");
+    auto* a=env->CreateSphereObject(4.f,material,Vector(-16,0,64),QAngle(0,0,0),&pa,false);
+    auto* b=env->CreateSphereObject(4.f,material,Vector(16,0,64),QAngle(0,0,0),&pb,false);
+    check("Both pair objects created",a&&b);
+    IPhysicsConstraint* joint=nullptr;
+    if(a&&b){
+        if(fixed){
+            stage("Create fixed constraint");
+            constraint_fixedparams_t cp;cp.Defaults();cp.InitWithCurrentObjectState(a,b);
+            joint=env->CreateFixedConstraint(a,b,nullptr,cp);
+            check("Fixed constraint created",joint!=nullptr);
+            if(joint)check("Constraint endpoint identity",joint->GetReferenceObject()==a&&joint->GetAttachedObject()==b);
+        }
+        if(!fixed||joint){
+            Vector va(fixed?60.f:120.f,0,0),vb(0,0,0);
+            a->SetVelocity(&va,nullptr);b->SetVelocity(&vb,nullptr);a->Wake();b->Wake();
+            const float dt=env->GetSimulationTimestep();
+            bool valid=true;float min_sep=32.f,max_offset_error=0.f,max_b_speed=0.f;
+            stage(fixed?"Simulate fixed constraint under velocity perturbation":"Simulate dynamic sphere collision");
+            const auto begin=armGetSystemTick();
+            for(unsigned i=1;i<=90;++i){
+                env->Simulate(dt);
+                Vector ap,bp,av,bv;a->GetPosition(&ap,nullptr);b->GetPosition(&bp,nullptr);
+                a->GetVelocity(&av,nullptr);b->GetVelocity(&bv,nullptr);
+                valid=finite(ap)&&finite(bp)&&finite(av)&&finite(bv);
+                if(!valid)break;
+                min_sep=std::fmin(min_sep,(bp-ap).Length());
+                max_offset_error=std::fmax(max_offset_error,(bp-ap-Vector(32,0,0)).Length());
+                max_b_speed=std::fmax(max_b_speed,bv.x);
+                if(i==1||i%15==0){sample("pair_a",i,env,a);sample("pair_b",i,env,b);}
+            }
+            Vector ap,bp,av,bv;a->GetPosition(&ap,nullptr);b->GetPosition(&bp,nullptr);
+            a->GetVelocity(&av,nullptr);b->GetVelocity(&bv,nullptr);
+            std::fprintf(log_file,"pair_fixed=%d min_sep=%.6f max_offset_error=%.6f max_b_speed=%.6f final_momentum_x=%.6f diagnostic_wall_ms=%.3f\n",
+                int(fixed),double(min_sep),double(max_offset_error),double(max_b_speed),double(10.f*(av.x+bv.x)),1000.0*(armGetSystemTick()-begin)/armGetSystemTickFreq());
+            check("Pair simulation finite",valid);
+            check("Pair has no lateral or vertical drift",valid&&near(ap.y,0,.5f)&&near(bp.y,0,.5f)&&near(ap.z,64,.5f)&&near(bp.z,64,.5f));
+            if(fixed){
+                check("Fixed constraint retained separation",valid&&max_offset_error<4.f&&near(bp.x-ap.x,32.f,1.f));
+                check("Fixed constraint transfers motion",valid&&bp.x>30.f&&near(av.x,bv.x,8.f));
+                check("Constrained pair momentum",valid&&near(av.x+bv.x,60.f,12.f));
+            }else{
+                check("Dynamic contact transfers velocity",valid&&max_b_speed>30.f);
+                check("Dynamic spheres do not pass through each other",valid&&min_sep>5.f&&bp.x>ap.x);
+                check("Dynamic pair momentum",valid&&near(av.x+bv.x,120.f,20.f));
+            }
+        }
+    }
+    if(joint){stage("Destroy fixed constraint");env->DestroyConstraint(joint);check("Constraint destruction returned",true);}
+    stage("Destroy pair objects");if(a)env->DestroyObject(a);if(b)env->DestroyObject(b);env->CleanupDeleteList();
+    int count=-1;env->GetObjectList(&count);check("Pair objects removed",count==0);
+    stage("Destroy pair environment");physics->DestroyEnvironment(env);
+    check("Pair environment removed",physics->GetActiveEnvironmentByIndex(0)==nullptr);
+}
 void run(){
     stage("Command line and MathLib");CommandLine()->CreateCmdLine("mellifera-engine-physics-runtime");MathLib_Init(2.2f,2.2f,0.f,2,false,false,false,false);
     stage("Source physics factories");auto factory=Sys_GetFactoryThis();check("Local factory",factory!=nullptr);if(!factory)return;
@@ -145,6 +208,8 @@ void run(){
             check("Surface physics properties",near(density,1000,.1f)&&near(friction,.8f,.001f)&&near(elasticity,0,.001f));
             freefall(physics,material);
             collision_test(physics,collision,material);
+            pair_test(physics,material,false);
+            pair_test(physics,material,true);
         }
         stage("Physics Shutdown");physics->Shutdown();check("Physics Shutdown returned",true);
     }
