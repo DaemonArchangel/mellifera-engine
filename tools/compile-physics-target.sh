@@ -28,6 +28,15 @@ failed=0
 index=0
 objects=()
 while IFS= read -r file; do
+  # The legacy IVP raycast-airboat unit targets an older IVP_Car_System
+  # interface and defines the same helper constructor as CPhysics_Airboat.
+  # The actual Source vehicle factory selects CPhysics_Airboat. Preserve
+  # standalone compile diagnostics but omit the obsolete implementation
+  # from the integrated Source physics archive; no unresolved symbol stubs.
+  if [[ "$shared_allocator" == filesystem && "$target" == ivp_physics && "$file" == ivp/ivp_controller/ivp_controller_airboat.cpp ]]; then
+    printf '%s\tEXCLUDED (legacy airboat; Source vehicle factory uses CPhysics_Airboat)\n' "$file" >> "$out/summary.tsv"
+    continue
+  fi
   if [[ "$shared_allocator" == filesystem && "$file" == public/tier0/memoverride.cpp ]]; then
     printf '%s\tSHARED (filesystem owner)\n' "$file" >> "$out/summary.tsv"
     continue
