@@ -15,6 +15,7 @@ git -C "$src/ivp" diff --quiet && git -C "$src/ivp" diff --cached --quiet
 mkdir -p "$out"
 python3 "$repo_root/tools/physics-waf-manifest.py" "$src" "$target" "$out"
 python3 "$repo_root/tools/apply-horizon-tier1.py" "$src" > "$out/foundation-overlay.txt"
+python3 "$repo_root/tools/apply-horizon-physics.py" "$src" > "$out/physics-overlay.txt"
 : "${DEVKITPRO:?DEVKITPRO not set}"
 prefix="$DEVKITPRO/devkitA64/bin/aarch64-none-elf-"
 tmp="$(mktemp -d)"
@@ -24,7 +25,7 @@ printf 'engine\t%s\nivp\t%s\n' "$engine_pin" "$ivp_pin" > "$out/revisions.tsv"
 # Waf configure accumulates these physics definitions. Do not fake Linux
 # or x86 architecture macros. No -fpermissive, unsafe FP flags or error suppression.
 flags=(-std=gnu++11 -O0 -g -fsigned-char -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
-  -ffunction-sections -fdata-sections -D__SWITCH__ -DXOF_HORIZON=1 -DPOSIX=1 -D_POSIX=1
+  -ffunction-sections -fdata-sections -D__SWITCH__ -DXOF_HORIZON=1 -DPLATFORM_64BITS=1 -DPOSIX=1 -D_POSIX=1
   -DPLATFORM_POSIX=1 -DGNUC -DCOMPILER_GCC=1 -DNDEBUG
   -DNO_HOOK_MALLOC -DNO_MEMOVERRIDE_NEW_DELETE=1 -DTIER1_STATIC_LIB=1 -DMATHLIB_LIB=1
   -DVPHYSICS_EXPORTS -DHAVANA_CONSTRAINTS -DHAVOK_MOPP -DIVP_VERSION_SDK

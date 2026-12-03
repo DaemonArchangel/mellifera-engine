@@ -2,7 +2,7 @@ name: Mellifera Engine physics compilation diagnostics
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-physics.yml', 'tools/physics-waf-manifest.py', 'tools/upstream-physics-coverage.sh', 'tools/apply-horizon-tier1.py', 'platform/**']
+    paths: ['.github/workflows/upstream-physics.yml', 'tools/physics-waf-manifest.py', 'tools/upstream-physics-coverage.sh', 'tools/apply-horizon-tier1.py', 'tools/apply-horizon-physics.py', 'platform/**']
   workflow_dispatch:
 permissions:
   contents: read
