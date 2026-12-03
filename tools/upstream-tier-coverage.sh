@@ -73,6 +73,13 @@ case "$tier" in
   materialsystem) flags+=(-DDEFINE_MATERIALSYSTEM_INTERFACE -DMATERIALSYSTEM_EXPORTS -Dstrncpy=use_Q_strncpy_instead -D_snprintf=use_Q_snprintf_instead);;
   shaderapiempty) flags+=(-DSHADER_DLL_EXPORT -DPROTECTED_THINGS_ENABLE);;
 esac
+# devkitA64 emits static finalizers in .fini_array, not __cxa_atexit.
+# Trace material-owned functions only; keep the original finalizer ABI/order.
+if [[ "$mode" == material-combined ]]; then
+  case "$tier" in
+    materialsystem|shaderlib|shaderapiempty) flags+=(-finstrument-functions);;
+  esac
+fi
 printf 'file\tresult\n' > "$out/summary.tsv"
 failed=0
 objects=()
@@ -300,7 +307,7 @@ if [[ "$mode" == material-combined ]]; then
       inputs=("${material[@]}" "${empty[@]}"); define=-DMELLIFERA_EMPTY_FACTORY=2
     fi
     if "${prefix}g++" "${linkflags[@]}" -DDX_TO_GL_ABSTRACTION -DMATHLIB_LIB=1 "$define" -Wl,-u,g_FileSystem_Stdio \
-        "$repo_root/tests/material_factory_link.cpp" -Wl,--gc-sections -Wl,--start-group \
+        "$repo_root/tests/material_factory_link.cpp" "$repo_root/tests/material_exit_trace.cpp" -Wl,--gc-sections -Wl,--start-group \
         -Wl,--whole-archive "${inputs[@]}" -Wl,--no-whole-archive "${foundation[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
         -Wl,-Map,"$base_out/$check.map" -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
         "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
@@ -321,12 +328,1549 @@ if [[ "$mode" == material-combined ]]; then
     [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid build revision" >&2; exit 2; }
     printf '%s\n' "$revision" > "$base_out/build-revision.txt"
     if "${prefix}g++" "${linkflags[@]}" -DDX_TO_GL_ABSTRACTION -DMATHLIB_LIB=1 "-DXOF_REVISION=\"$revision\"" -Wl,-u,g_FileSystem_Stdio \
-        "$repo_root/tests/material_runtime.cpp" "$repo_root/tests/material_exit_trace.cpp" -Wl,--wrap=__cxa_atexit -Wl,--gc-sections -Wl,--start-group \
+        "$repo_root/tests/material_runtime.cpp" "$repo_root/tests/material_exit_trace.cpp" -Wl,--gc-sections -Wl,--start-group \
         -Wl,--whole-archive "${material[@]}" "${empty[@]}" -Wl,--no-whole-archive "${foundation[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
         -Wl,-Map,"$base_out/material-runtime.map" -o "$tmp/material-runtime.elf" > "$base_out/material-runtime-package.log" 2>&1 &&
         "${prefix}readelf" -h "$tmp/material-runtime.elf" >> "$base_out/material-runtime-package.log" && grep -q AArch64 "$base_out/material-runtime-package.log" &&
         "${prefix}nm" -n -C "$tmp/material-runtime.elf" > "$base_out/material-runtime-symbols.txt" &&
-        grep -q " __wrap___cxa_atexit$" "$base_out/material-runtime-symbols.txt" &&
+        grep -E ' (__cyg_profile_func_enter|__cyg_profile_func_exit|__fini_array_start|__fini_array_end)
+        elf2nro "$tmp/material-runtime.elf" "$tmp/material-runtime.nro" >> "$base_out/material-runtime-package.log" 2>&1 &&
+        test -s "$tmp/material-runtime.nro"; then
+      printf 'material-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+      if [[ -n "$local_nro" ]]; then
+        mkdir -p "$(dirname "$local_nro")"
+        cp "$tmp/material-runtime.nro" "$local_nro"
+      fi
+    else
+      printf 'material-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/material-runtime-package.log"
+      if [[ -f "$base_out/material-runtime-symbols.txt" ]]; then
+        grep -E "cyg_profile|fini_array|mellifera_exit" "$base_out/material-runtime-symbols.txt" || true
+      fi
+      failed=1
+    fi
+  else
+    printf 'material-runtime-package\tBLOCKED\n' >> "$base_out/link-summary.tsv"
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Combined physics closure: six physics archives plus all seven validated
+# foundation/math archives. Never suppress unresolved references.
+if [[ "$mode" == physics-combined ]]; then
+  physics_archives=("$tmp/libvphysics.a" "$tmp/libhavana_constraints.a" "$tmp/libivp_compactbuilder.a" "$tmp/libivp_physics.a" "$tmp/libhk_math.a" "$tmp/libhk_base.a")
+  foundation_archives=("$tmp/libmathlib.a" "$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  archives=("${physics_archives[@]}" "${foundation_archives[@]}")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/physics-combined.o" > "$base_out/physics-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/physics-combined.o" > "$base_out/physics-undefined.txt"
+    printf 'physics-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'physics-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/physics-relocatable.log"
+    failed=1
+  fi
+  "${prefix}nm" -g --defined-only -P "${physics_archives[@]}" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/physics-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then echo "No physics exported symbols found" >&2; exit 1; fi
+  echo "Physics strong symbol roots: ${#roots[@]}"
+  for check in physics-smoke physics-export-closure; do
+    if [[ "$check" == physics-smoke ]]; then
+      keep=()
+      inputs=(-Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive "${physics_archives[@]:1}" "${foundation_archives[@]}")
+    else
+      keep=("${roots[@]}")
+      inputs=(-Wl,--whole-archive "${physics_archives[@]}" -Wl,--no-whole-archive "${foundation_archives[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -Wl,-u,g_FileSystem_Stdio "$repo_root/tests/physics_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == physics-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/physics-required-symbols.txt" "$base_out/physics-linked-symbols.txt" > "$base_out/physics-missing-symbols.txt"
+        if [[ -s "$base_out/physics-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          head -n 100 "$base_out/physics-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 "-DXOF_REVISION=\"$revision\"" -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/physics_runtime.cpp" -Wl,--gc-sections -Wl,--start-group -Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive \
+      "${physics_archives[@]:1}" "${foundation_archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/physics-runtime.elf" > "$base_out/physics-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/physics-runtime.elf" "$tmp/physics-runtime.nro" >> "$base_out/physics-runtime-package.log" 2>&1 &&
+      test -s "$tmp/physics-runtime.nro"; then
+    printf 'physics-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/physics-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'physics-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/physics-runtime-package.log"
+    failed=1
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+# Mathlib has independent full-archive and selective link gates against Tier0/1.
+if [[ "$mode" == math-combined ]]; then
+  archives=("$tmp/libmathlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/math-combined.o" > "$base_out/math-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/math-combined.o" > "$base_out/math-undefined.txt"
+    printf 'math-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/math-relocatable.log"
+    failed=1
+  fi
+  # Root every strong exported MathLib definition, rather than disabling
+  # section collection globally (which also retains unrelated Mesa code).
+  # This is a math-library closure gate, not a complete engine link.
+  "${prefix}nm" -g --defined-only -P "$tmp/libmathlib.a" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/math-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then
+    echo "No MathLib exported definitions found" >&2
+    exit 1
+  fi
+  echo "MathLib strong symbol roots: ${#roots[@]}"
+  for check in math-smoke math-export-closure; do
+    if [[ "$check" == math-smoke ]]; then
+      inputs=("${archives[@]}")
+      keep=()
+    else
+      inputs=(-Wl,--whole-archive "$tmp/libmathlib.a" -Wl,--no-whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a")
+      keep=("${roots[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == math-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/math-required-symbols.txt" "$base_out/math-linked-symbols.txt" > "$base_out/math-missing-symbols.txt"
+        if [[ -s "$base_out/math-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          cat "$base_out/math-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # Preserve the unrestricted no-GC diagnostic separately. It currently pulls
+  # unrelated platform/SDL/Mesa dependencies into the link. Do not call it PASS
+  # on failure; defer this broader gate to full engine integration.
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+      -Wl,--start-group -Wl,--no-gc-sections -Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/math-unpruned.elf" > "$base_out/math-unpruned.log" 2>&1; then
+    printf 'math-unpruned-audit\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-unpruned-audit\tFAIL (non-gating full-platform audit)\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-unpruned.log"
+  fi
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" -I"$src/mathlib" "-DXOF_REVISION=\"$revision\"" \
+      "$repo_root/tests/mathlib_runtime.cpp" -Wl,--gc-sections -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/math-runtime.elf" > "$base_out/math-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/math-runtime.elf" "$tmp/math-runtime.nro" >> "$base_out/math-runtime-package.log" 2>&1 &&
+      test -s "$tmp/math-runtime.nro"; then
+    printf 'math-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/math-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'math-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-runtime-package.log"
+    failed=1
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+# Filesystem dependency group: preserve the isolated Tier0/Tier1 regression.
+# Strict whole archive audit is separate from selective executable linkage.
+if [[ "$mode" == filesystem-combined ]]; then
+  archives=("$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r -o "$tmp/filesystem-combined.o" --whole-archive "${archives[@]}" --no-whole-archive > "$base_out/filesystem-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/filesystem-combined.o" > "$base_out/filesystem-undefined.txt"
+    printf 'filesystem-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'filesystem-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/filesystem-relocatable.log"
+    failed=1
+  fi
+  for check in filesystem-smoke filesystem-full-archive; do
+    if [[ "$check" == filesystem-smoke ]]; then
+      inputs=(-Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio "${archives[@]}")
+    else
+      inputs=(-Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive)
+    fi
+    if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/filesystem_link.cpp" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+       "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+       grep -q AArch64 "$base_out/$check.log"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # The runtime probe uses the real stdio filesystem singleton and CVar factory.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/filesystem_runtime.cpp" -Wl,--start-group "${archives[@]}" \
+      "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/filesystem-runtime.elf" > "$base_out/filesystem-runtime.log" 2>&1 &&
+      elf2nro "$tmp/filesystem-runtime.elf" "$tmp/filesystem-runtime.nro" >> "$base_out/filesystem-runtime.log" 2>&1 &&
+      test -s "$tmp/filesystem-runtime.nro"; then
+    printf 'filesystem-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/filesystem-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'filesystem-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/filesystem-runtime.log"
+    failed=1
+  fi
+  # Independent executables isolate asynchronous worker failures from VPK parsing.
+  for asset_mode in async vpk bsp; do
+    async_define=0
+    [[ "$asset_mode" != async ]] || async_define=1
+    check="$asset_mode-runtime-package"
+    asset_source="$repo_root/tests/asset_runtime.cpp"
+    [[ "$asset_mode" != bsp ]] || asset_source="$repo_root/tests/bsp_runtime.cpp"
+    if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" "-DMELLIFERA_ASYNC_TEST=$async_define" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+        "$asset_source" -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$asset_mode-runtime.elf" > "$base_out/$check.log" 2>&1 &&
+        elf2nro "$tmp/$asset_mode-runtime.elf" "$tmp/$asset_mode-runtime.nro" >> "$base_out/$check.log" 2>&1 &&
+        test -s "$tmp/$asset_mode-runtime.nro"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    for asset_mode in async vpk bsp; do
+      cp "$tmp/$asset_mode-runtime.nro" "$(dirname "$local_nro")/mellifera-engine-$asset_mode-runtime.nro"
+    done
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Both attempts use the same archives. No unresolved-symbol suppression or fake stubs.
+for check in foundation-smoke full-archive; do
+  if [[ "$check" == foundation-smoke ]]; then
+    inputs=(-Wl,--gc-sections -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a")
+  else
+    inputs=(-Wl,--start-group -Wl,--whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a" -Wl,--no-whole-archive)
+  fi
+  if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/foundation_link.cpp" "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+     "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+     grep -q AArch64 "$base_out/$check.log"; then
+    printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+  else
+    printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+    tail -n 80 "$base_out/$check.log"
+    failed=1
+  fi
+done
+# Build a real runtime probe and package it in the temporary directory.
+# Export only with explicit output path; CI export is limited to private repository runs.
+# The Actions checkout is owned by the host runner, not the container UID.
+# Use the trusted checkout revision provided by Actions rather than re-opening Git.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  revision="${GITHUB_SHA:?missing Actions checkout revision}"
+else
+  revision="$(git -C "$repo_root" rev-parse HEAD)"
+fi
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid checkout revision" >&2; exit 2; }
+cat "$base_out/link-summary.tsv"
+if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections "$repo_root/tests/foundation_runtime.cpp" \
+   -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+   -o "$tmp/foundation-runtime.elf" > "$base_out/foundation-runtime.log" 2>&1 &&
+   elf2nro "$tmp/foundation-runtime.elf" "$tmp/foundation-runtime.nro" >> "$base_out/foundation-runtime.log" 2>&1 &&
+   test -s "$tmp/foundation-runtime.nro"; then
+  printf 'foundation-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    mkdir -p "$(dirname "$local_nro")"
+    cp "$tmp/foundation-runtime.nro" "$local_nro"
+    echo "Test NRO: $local_nro"
+  fi
+else
+  printf 'foundation-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+  tail -n 80 "$base_out/foundation-runtime.log"
+  failed=1
+fi
+cat "$base_out/link-summary.tsv"
+exit "$failed"
+ "$base_out/material-runtime-symbols.txt" >> "$base_out/material-runtime-package.log" &&
+        grep -q ' __cyg_profile_func_enter
+        grep -q '_GLOBAL__sub_D_' "$base_out/material-runtime-symbols.txt" &&
+        elf2nro "$tmp/material-runtime.elf" "$tmp/material-runtime.nro" >> "$base_out/material-runtime-package.log" 2>&1 &&
+        test -s "$tmp/material-runtime.nro"; then
+      printf 'material-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+      if [[ -n "$local_nro" ]]; then
+        mkdir -p "$(dirname "$local_nro")"
+        cp "$tmp/material-runtime.nro" "$local_nro"
+      fi
+    else
+      printf 'material-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/material-runtime-package.log"
+      failed=1
+    fi
+  else
+    printf 'material-runtime-package\tBLOCKED\n' >> "$base_out/link-summary.tsv"
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Combined physics closure: six physics archives plus all seven validated
+# foundation/math archives. Never suppress unresolved references.
+if [[ "$mode" == physics-combined ]]; then
+  physics_archives=("$tmp/libvphysics.a" "$tmp/libhavana_constraints.a" "$tmp/libivp_compactbuilder.a" "$tmp/libivp_physics.a" "$tmp/libhk_math.a" "$tmp/libhk_base.a")
+  foundation_archives=("$tmp/libmathlib.a" "$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  archives=("${physics_archives[@]}" "${foundation_archives[@]}")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/physics-combined.o" > "$base_out/physics-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/physics-combined.o" > "$base_out/physics-undefined.txt"
+    printf 'physics-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'physics-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/physics-relocatable.log"
+    failed=1
+  fi
+  "${prefix}nm" -g --defined-only -P "${physics_archives[@]}" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/physics-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then echo "No physics exported symbols found" >&2; exit 1; fi
+  echo "Physics strong symbol roots: ${#roots[@]}"
+  for check in physics-smoke physics-export-closure; do
+    if [[ "$check" == physics-smoke ]]; then
+      keep=()
+      inputs=(-Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive "${physics_archives[@]:1}" "${foundation_archives[@]}")
+    else
+      keep=("${roots[@]}")
+      inputs=(-Wl,--whole-archive "${physics_archives[@]}" -Wl,--no-whole-archive "${foundation_archives[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -Wl,-u,g_FileSystem_Stdio "$repo_root/tests/physics_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == physics-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/physics-required-symbols.txt" "$base_out/physics-linked-symbols.txt" > "$base_out/physics-missing-symbols.txt"
+        if [[ -s "$base_out/physics-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          head -n 100 "$base_out/physics-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 "-DXOF_REVISION=\"$revision\"" -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/physics_runtime.cpp" -Wl,--gc-sections -Wl,--start-group -Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive \
+      "${physics_archives[@]:1}" "${foundation_archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/physics-runtime.elf" > "$base_out/physics-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/physics-runtime.elf" "$tmp/physics-runtime.nro" >> "$base_out/physics-runtime-package.log" 2>&1 &&
+      test -s "$tmp/physics-runtime.nro"; then
+    printf 'physics-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/physics-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'physics-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/physics-runtime-package.log"
+    failed=1
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+# Mathlib has independent full-archive and selective link gates against Tier0/1.
+if [[ "$mode" == math-combined ]]; then
+  archives=("$tmp/libmathlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/math-combined.o" > "$base_out/math-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/math-combined.o" > "$base_out/math-undefined.txt"
+    printf 'math-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/math-relocatable.log"
+    failed=1
+  fi
+  # Root every strong exported MathLib definition, rather than disabling
+  # section collection globally (which also retains unrelated Mesa code).
+  # This is a math-library closure gate, not a complete engine link.
+  "${prefix}nm" -g --defined-only -P "$tmp/libmathlib.a" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/math-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then
+    echo "No MathLib exported definitions found" >&2
+    exit 1
+  fi
+  echo "MathLib strong symbol roots: ${#roots[@]}"
+  for check in math-smoke math-export-closure; do
+    if [[ "$check" == math-smoke ]]; then
+      inputs=("${archives[@]}")
+      keep=()
+    else
+      inputs=(-Wl,--whole-archive "$tmp/libmathlib.a" -Wl,--no-whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a")
+      keep=("${roots[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == math-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/math-required-symbols.txt" "$base_out/math-linked-symbols.txt" > "$base_out/math-missing-symbols.txt"
+        if [[ -s "$base_out/math-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          cat "$base_out/math-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # Preserve the unrestricted no-GC diagnostic separately. It currently pulls
+  # unrelated platform/SDL/Mesa dependencies into the link. Do not call it PASS
+  # on failure; defer this broader gate to full engine integration.
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+      -Wl,--start-group -Wl,--no-gc-sections -Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/math-unpruned.elf" > "$base_out/math-unpruned.log" 2>&1; then
+    printf 'math-unpruned-audit\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-unpruned-audit\tFAIL (non-gating full-platform audit)\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-unpruned.log"
+  fi
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" -I"$src/mathlib" "-DXOF_REVISION=\"$revision\"" \
+      "$repo_root/tests/mathlib_runtime.cpp" -Wl,--gc-sections -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/math-runtime.elf" > "$base_out/math-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/math-runtime.elf" "$tmp/math-runtime.nro" >> "$base_out/math-runtime-package.log" 2>&1 &&
+      test -s "$tmp/math-runtime.nro"; then
+    printf 'math-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/math-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'math-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-runtime-package.log"
+    failed=1
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+# Filesystem dependency group: preserve the isolated Tier0/Tier1 regression.
+# Strict whole archive audit is separate from selective executable linkage.
+if [[ "$mode" == filesystem-combined ]]; then
+  archives=("$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r -o "$tmp/filesystem-combined.o" --whole-archive "${archives[@]}" --no-whole-archive > "$base_out/filesystem-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/filesystem-combined.o" > "$base_out/filesystem-undefined.txt"
+    printf 'filesystem-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'filesystem-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/filesystem-relocatable.log"
+    failed=1
+  fi
+  for check in filesystem-smoke filesystem-full-archive; do
+    if [[ "$check" == filesystem-smoke ]]; then
+      inputs=(-Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio "${archives[@]}")
+    else
+      inputs=(-Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive)
+    fi
+    if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/filesystem_link.cpp" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+       "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+       grep -q AArch64 "$base_out/$check.log"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # The runtime probe uses the real stdio filesystem singleton and CVar factory.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/filesystem_runtime.cpp" -Wl,--start-group "${archives[@]}" \
+      "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/filesystem-runtime.elf" > "$base_out/filesystem-runtime.log" 2>&1 &&
+      elf2nro "$tmp/filesystem-runtime.elf" "$tmp/filesystem-runtime.nro" >> "$base_out/filesystem-runtime.log" 2>&1 &&
+      test -s "$tmp/filesystem-runtime.nro"; then
+    printf 'filesystem-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/filesystem-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'filesystem-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/filesystem-runtime.log"
+    failed=1
+  fi
+  # Independent executables isolate asynchronous worker failures from VPK parsing.
+  for asset_mode in async vpk bsp; do
+    async_define=0
+    [[ "$asset_mode" != async ]] || async_define=1
+    check="$asset_mode-runtime-package"
+    asset_source="$repo_root/tests/asset_runtime.cpp"
+    [[ "$asset_mode" != bsp ]] || asset_source="$repo_root/tests/bsp_runtime.cpp"
+    if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" "-DMELLIFERA_ASYNC_TEST=$async_define" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+        "$asset_source" -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$asset_mode-runtime.elf" > "$base_out/$check.log" 2>&1 &&
+        elf2nro "$tmp/$asset_mode-runtime.elf" "$tmp/$asset_mode-runtime.nro" >> "$base_out/$check.log" 2>&1 &&
+        test -s "$tmp/$asset_mode-runtime.nro"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    for asset_mode in async vpk bsp; do
+      cp "$tmp/$asset_mode-runtime.nro" "$(dirname "$local_nro")/mellifera-engine-$asset_mode-runtime.nro"
+    done
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Both attempts use the same archives. No unresolved-symbol suppression or fake stubs.
+for check in foundation-smoke full-archive; do
+  if [[ "$check" == foundation-smoke ]]; then
+    inputs=(-Wl,--gc-sections -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a")
+  else
+    inputs=(-Wl,--start-group -Wl,--whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a" -Wl,--no-whole-archive)
+  fi
+  if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/foundation_link.cpp" "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+     "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+     grep -q AArch64 "$base_out/$check.log"; then
+    printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+  else
+    printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+    tail -n 80 "$base_out/$check.log"
+    failed=1
+  fi
+done
+# Build a real runtime probe and package it in the temporary directory.
+# Export only with explicit output path; CI export is limited to private repository runs.
+# The Actions checkout is owned by the host runner, not the container UID.
+# Use the trusted checkout revision provided by Actions rather than re-opening Git.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  revision="${GITHUB_SHA:?missing Actions checkout revision}"
+else
+  revision="$(git -C "$repo_root" rev-parse HEAD)"
+fi
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid checkout revision" >&2; exit 2; }
+cat "$base_out/link-summary.tsv"
+if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections "$repo_root/tests/foundation_runtime.cpp" \
+   -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+   -o "$tmp/foundation-runtime.elf" > "$base_out/foundation-runtime.log" 2>&1 &&
+   elf2nro "$tmp/foundation-runtime.elf" "$tmp/foundation-runtime.nro" >> "$base_out/foundation-runtime.log" 2>&1 &&
+   test -s "$tmp/foundation-runtime.nro"; then
+  printf 'foundation-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    mkdir -p "$(dirname "$local_nro")"
+    cp "$tmp/foundation-runtime.nro" "$local_nro"
+    echo "Test NRO: $local_nro"
+  fi
+else
+  printf 'foundation-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+  tail -n 80 "$base_out/foundation-runtime.log"
+  failed=1
+fi
+cat "$base_out/link-summary.tsv"
+exit "$failed"
+ "$base_out/material-runtime-symbols.txt" &&
+        grep -q ' __cyg_profile_func_exit
+        grep -q '_GLOBAL__sub_D_' "$base_out/material-runtime-symbols.txt" &&
+        elf2nro "$tmp/material-runtime.elf" "$tmp/material-runtime.nro" >> "$base_out/material-runtime-package.log" 2>&1 &&
+        test -s "$tmp/material-runtime.nro"; then
+      printf 'material-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+      if [[ -n "$local_nro" ]]; then
+        mkdir -p "$(dirname "$local_nro")"
+        cp "$tmp/material-runtime.nro" "$local_nro"
+      fi
+    else
+      printf 'material-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/material-runtime-package.log"
+      failed=1
+    fi
+  else
+    printf 'material-runtime-package\tBLOCKED\n' >> "$base_out/link-summary.tsv"
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Combined physics closure: six physics archives plus all seven validated
+# foundation/math archives. Never suppress unresolved references.
+if [[ "$mode" == physics-combined ]]; then
+  physics_archives=("$tmp/libvphysics.a" "$tmp/libhavana_constraints.a" "$tmp/libivp_compactbuilder.a" "$tmp/libivp_physics.a" "$tmp/libhk_math.a" "$tmp/libhk_base.a")
+  foundation_archives=("$tmp/libmathlib.a" "$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  archives=("${physics_archives[@]}" "${foundation_archives[@]}")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/physics-combined.o" > "$base_out/physics-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/physics-combined.o" > "$base_out/physics-undefined.txt"
+    printf 'physics-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'physics-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/physics-relocatable.log"
+    failed=1
+  fi
+  "${prefix}nm" -g --defined-only -P "${physics_archives[@]}" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/physics-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then echo "No physics exported symbols found" >&2; exit 1; fi
+  echo "Physics strong symbol roots: ${#roots[@]}"
+  for check in physics-smoke physics-export-closure; do
+    if [[ "$check" == physics-smoke ]]; then
+      keep=()
+      inputs=(-Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive "${physics_archives[@]:1}" "${foundation_archives[@]}")
+    else
+      keep=("${roots[@]}")
+      inputs=(-Wl,--whole-archive "${physics_archives[@]}" -Wl,--no-whole-archive "${foundation_archives[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -Wl,-u,g_FileSystem_Stdio "$repo_root/tests/physics_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == physics-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/physics-required-symbols.txt" "$base_out/physics-linked-symbols.txt" > "$base_out/physics-missing-symbols.txt"
+        if [[ -s "$base_out/physics-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          head -n 100 "$base_out/physics-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 "-DXOF_REVISION=\"$revision\"" -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/physics_runtime.cpp" -Wl,--gc-sections -Wl,--start-group -Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive \
+      "${physics_archives[@]:1}" "${foundation_archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/physics-runtime.elf" > "$base_out/physics-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/physics-runtime.elf" "$tmp/physics-runtime.nro" >> "$base_out/physics-runtime-package.log" 2>&1 &&
+      test -s "$tmp/physics-runtime.nro"; then
+    printf 'physics-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/physics-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'physics-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/physics-runtime-package.log"
+    failed=1
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+# Mathlib has independent full-archive and selective link gates against Tier0/1.
+if [[ "$mode" == math-combined ]]; then
+  archives=("$tmp/libmathlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/math-combined.o" > "$base_out/math-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/math-combined.o" > "$base_out/math-undefined.txt"
+    printf 'math-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/math-relocatable.log"
+    failed=1
+  fi
+  # Root every strong exported MathLib definition, rather than disabling
+  # section collection globally (which also retains unrelated Mesa code).
+  # This is a math-library closure gate, not a complete engine link.
+  "${prefix}nm" -g --defined-only -P "$tmp/libmathlib.a" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/math-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then
+    echo "No MathLib exported definitions found" >&2
+    exit 1
+  fi
+  echo "MathLib strong symbol roots: ${#roots[@]}"
+  for check in math-smoke math-export-closure; do
+    if [[ "$check" == math-smoke ]]; then
+      inputs=("${archives[@]}")
+      keep=()
+    else
+      inputs=(-Wl,--whole-archive "$tmp/libmathlib.a" -Wl,--no-whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a")
+      keep=("${roots[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == math-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/math-required-symbols.txt" "$base_out/math-linked-symbols.txt" > "$base_out/math-missing-symbols.txt"
+        if [[ -s "$base_out/math-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          cat "$base_out/math-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # Preserve the unrestricted no-GC diagnostic separately. It currently pulls
+  # unrelated platform/SDL/Mesa dependencies into the link. Do not call it PASS
+  # on failure; defer this broader gate to full engine integration.
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+      -Wl,--start-group -Wl,--no-gc-sections -Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/math-unpruned.elf" > "$base_out/math-unpruned.log" 2>&1; then
+    printf 'math-unpruned-audit\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-unpruned-audit\tFAIL (non-gating full-platform audit)\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-unpruned.log"
+  fi
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" -I"$src/mathlib" "-DXOF_REVISION=\"$revision\"" \
+      "$repo_root/tests/mathlib_runtime.cpp" -Wl,--gc-sections -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/math-runtime.elf" > "$base_out/math-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/math-runtime.elf" "$tmp/math-runtime.nro" >> "$base_out/math-runtime-package.log" 2>&1 &&
+      test -s "$tmp/math-runtime.nro"; then
+    printf 'math-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/math-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'math-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-runtime-package.log"
+    failed=1
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+# Filesystem dependency group: preserve the isolated Tier0/Tier1 regression.
+# Strict whole archive audit is separate from selective executable linkage.
+if [[ "$mode" == filesystem-combined ]]; then
+  archives=("$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r -o "$tmp/filesystem-combined.o" --whole-archive "${archives[@]}" --no-whole-archive > "$base_out/filesystem-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/filesystem-combined.o" > "$base_out/filesystem-undefined.txt"
+    printf 'filesystem-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'filesystem-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/filesystem-relocatable.log"
+    failed=1
+  fi
+  for check in filesystem-smoke filesystem-full-archive; do
+    if [[ "$check" == filesystem-smoke ]]; then
+      inputs=(-Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio "${archives[@]}")
+    else
+      inputs=(-Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive)
+    fi
+    if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/filesystem_link.cpp" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+       "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+       grep -q AArch64 "$base_out/$check.log"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # The runtime probe uses the real stdio filesystem singleton and CVar factory.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/filesystem_runtime.cpp" -Wl,--start-group "${archives[@]}" \
+      "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/filesystem-runtime.elf" > "$base_out/filesystem-runtime.log" 2>&1 &&
+      elf2nro "$tmp/filesystem-runtime.elf" "$tmp/filesystem-runtime.nro" >> "$base_out/filesystem-runtime.log" 2>&1 &&
+      test -s "$tmp/filesystem-runtime.nro"; then
+    printf 'filesystem-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/filesystem-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'filesystem-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/filesystem-runtime.log"
+    failed=1
+  fi
+  # Independent executables isolate asynchronous worker failures from VPK parsing.
+  for asset_mode in async vpk bsp; do
+    async_define=0
+    [[ "$asset_mode" != async ]] || async_define=1
+    check="$asset_mode-runtime-package"
+    asset_source="$repo_root/tests/asset_runtime.cpp"
+    [[ "$asset_mode" != bsp ]] || asset_source="$repo_root/tests/bsp_runtime.cpp"
+    if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" "-DMELLIFERA_ASYNC_TEST=$async_define" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+        "$asset_source" -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$asset_mode-runtime.elf" > "$base_out/$check.log" 2>&1 &&
+        elf2nro "$tmp/$asset_mode-runtime.elf" "$tmp/$asset_mode-runtime.nro" >> "$base_out/$check.log" 2>&1 &&
+        test -s "$tmp/$asset_mode-runtime.nro"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    for asset_mode in async vpk bsp; do
+      cp "$tmp/$asset_mode-runtime.nro" "$(dirname "$local_nro")/mellifera-engine-$asset_mode-runtime.nro"
+    done
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Both attempts use the same archives. No unresolved-symbol suppression or fake stubs.
+for check in foundation-smoke full-archive; do
+  if [[ "$check" == foundation-smoke ]]; then
+    inputs=(-Wl,--gc-sections -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a")
+  else
+    inputs=(-Wl,--start-group -Wl,--whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a" -Wl,--no-whole-archive)
+  fi
+  if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/foundation_link.cpp" "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+     "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+     grep -q AArch64 "$base_out/$check.log"; then
+    printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+  else
+    printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+    tail -n 80 "$base_out/$check.log"
+    failed=1
+  fi
+done
+# Build a real runtime probe and package it in the temporary directory.
+# Export only with explicit output path; CI export is limited to private repository runs.
+# The Actions checkout is owned by the host runner, not the container UID.
+# Use the trusted checkout revision provided by Actions rather than re-opening Git.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  revision="${GITHUB_SHA:?missing Actions checkout revision}"
+else
+  revision="$(git -C "$repo_root" rev-parse HEAD)"
+fi
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid checkout revision" >&2; exit 2; }
+cat "$base_out/link-summary.tsv"
+if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections "$repo_root/tests/foundation_runtime.cpp" \
+   -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+   -o "$tmp/foundation-runtime.elf" > "$base_out/foundation-runtime.log" 2>&1 &&
+   elf2nro "$tmp/foundation-runtime.elf" "$tmp/foundation-runtime.nro" >> "$base_out/foundation-runtime.log" 2>&1 &&
+   test -s "$tmp/foundation-runtime.nro"; then
+  printf 'foundation-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    mkdir -p "$(dirname "$local_nro")"
+    cp "$tmp/foundation-runtime.nro" "$local_nro"
+    echo "Test NRO: $local_nro"
+  fi
+else
+  printf 'foundation-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+  tail -n 80 "$base_out/foundation-runtime.log"
+  failed=1
+fi
+cat "$base_out/link-summary.tsv"
+exit "$failed"
+ "$base_out/material-runtime-symbols.txt" &&
+        grep -q ' __fini_array_start
+        grep -q '_GLOBAL__sub_D_' "$base_out/material-runtime-symbols.txt" &&
+        elf2nro "$tmp/material-runtime.elf" "$tmp/material-runtime.nro" >> "$base_out/material-runtime-package.log" 2>&1 &&
+        test -s "$tmp/material-runtime.nro"; then
+      printf 'material-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+      if [[ -n "$local_nro" ]]; then
+        mkdir -p "$(dirname "$local_nro")"
+        cp "$tmp/material-runtime.nro" "$local_nro"
+      fi
+    else
+      printf 'material-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/material-runtime-package.log"
+      failed=1
+    fi
+  else
+    printf 'material-runtime-package\tBLOCKED\n' >> "$base_out/link-summary.tsv"
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Combined physics closure: six physics archives plus all seven validated
+# foundation/math archives. Never suppress unresolved references.
+if [[ "$mode" == physics-combined ]]; then
+  physics_archives=("$tmp/libvphysics.a" "$tmp/libhavana_constraints.a" "$tmp/libivp_compactbuilder.a" "$tmp/libivp_physics.a" "$tmp/libhk_math.a" "$tmp/libhk_base.a")
+  foundation_archives=("$tmp/libmathlib.a" "$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  archives=("${physics_archives[@]}" "${foundation_archives[@]}")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/physics-combined.o" > "$base_out/physics-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/physics-combined.o" > "$base_out/physics-undefined.txt"
+    printf 'physics-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'physics-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/physics-relocatable.log"
+    failed=1
+  fi
+  "${prefix}nm" -g --defined-only -P "${physics_archives[@]}" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/physics-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then echo "No physics exported symbols found" >&2; exit 1; fi
+  echo "Physics strong symbol roots: ${#roots[@]}"
+  for check in physics-smoke physics-export-closure; do
+    if [[ "$check" == physics-smoke ]]; then
+      keep=()
+      inputs=(-Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive "${physics_archives[@]:1}" "${foundation_archives[@]}")
+    else
+      keep=("${roots[@]}")
+      inputs=(-Wl,--whole-archive "${physics_archives[@]}" -Wl,--no-whole-archive "${foundation_archives[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -Wl,-u,g_FileSystem_Stdio "$repo_root/tests/physics_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == physics-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/physics-required-symbols.txt" "$base_out/physics-linked-symbols.txt" > "$base_out/physics-missing-symbols.txt"
+        if [[ -s "$base_out/physics-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          head -n 100 "$base_out/physics-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 "-DXOF_REVISION=\"$revision\"" -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/physics_runtime.cpp" -Wl,--gc-sections -Wl,--start-group -Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive \
+      "${physics_archives[@]:1}" "${foundation_archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/physics-runtime.elf" > "$base_out/physics-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/physics-runtime.elf" "$tmp/physics-runtime.nro" >> "$base_out/physics-runtime-package.log" 2>&1 &&
+      test -s "$tmp/physics-runtime.nro"; then
+    printf 'physics-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/physics-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'physics-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/physics-runtime-package.log"
+    failed=1
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+# Mathlib has independent full-archive and selective link gates against Tier0/1.
+if [[ "$mode" == math-combined ]]; then
+  archives=("$tmp/libmathlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/math-combined.o" > "$base_out/math-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/math-combined.o" > "$base_out/math-undefined.txt"
+    printf 'math-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/math-relocatable.log"
+    failed=1
+  fi
+  # Root every strong exported MathLib definition, rather than disabling
+  # section collection globally (which also retains unrelated Mesa code).
+  # This is a math-library closure gate, not a complete engine link.
+  "${prefix}nm" -g --defined-only -P "$tmp/libmathlib.a" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/math-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then
+    echo "No MathLib exported definitions found" >&2
+    exit 1
+  fi
+  echo "MathLib strong symbol roots: ${#roots[@]}"
+  for check in math-smoke math-export-closure; do
+    if [[ "$check" == math-smoke ]]; then
+      inputs=("${archives[@]}")
+      keep=()
+    else
+      inputs=(-Wl,--whole-archive "$tmp/libmathlib.a" -Wl,--no-whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a")
+      keep=("${roots[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == math-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/math-required-symbols.txt" "$base_out/math-linked-symbols.txt" > "$base_out/math-missing-symbols.txt"
+        if [[ -s "$base_out/math-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          cat "$base_out/math-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # Preserve the unrestricted no-GC diagnostic separately. It currently pulls
+  # unrelated platform/SDL/Mesa dependencies into the link. Do not call it PASS
+  # on failure; defer this broader gate to full engine integration.
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+      -Wl,--start-group -Wl,--no-gc-sections -Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/math-unpruned.elf" > "$base_out/math-unpruned.log" 2>&1; then
+    printf 'math-unpruned-audit\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-unpruned-audit\tFAIL (non-gating full-platform audit)\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-unpruned.log"
+  fi
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" -I"$src/mathlib" "-DXOF_REVISION=\"$revision\"" \
+      "$repo_root/tests/mathlib_runtime.cpp" -Wl,--gc-sections -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/math-runtime.elf" > "$base_out/math-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/math-runtime.elf" "$tmp/math-runtime.nro" >> "$base_out/math-runtime-package.log" 2>&1 &&
+      test -s "$tmp/math-runtime.nro"; then
+    printf 'math-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/math-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'math-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-runtime-package.log"
+    failed=1
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+# Filesystem dependency group: preserve the isolated Tier0/Tier1 regression.
+# Strict whole archive audit is separate from selective executable linkage.
+if [[ "$mode" == filesystem-combined ]]; then
+  archives=("$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r -o "$tmp/filesystem-combined.o" --whole-archive "${archives[@]}" --no-whole-archive > "$base_out/filesystem-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/filesystem-combined.o" > "$base_out/filesystem-undefined.txt"
+    printf 'filesystem-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'filesystem-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/filesystem-relocatable.log"
+    failed=1
+  fi
+  for check in filesystem-smoke filesystem-full-archive; do
+    if [[ "$check" == filesystem-smoke ]]; then
+      inputs=(-Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio "${archives[@]}")
+    else
+      inputs=(-Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive)
+    fi
+    if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/filesystem_link.cpp" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+       "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+       grep -q AArch64 "$base_out/$check.log"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # The runtime probe uses the real stdio filesystem singleton and CVar factory.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/filesystem_runtime.cpp" -Wl,--start-group "${archives[@]}" \
+      "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/filesystem-runtime.elf" > "$base_out/filesystem-runtime.log" 2>&1 &&
+      elf2nro "$tmp/filesystem-runtime.elf" "$tmp/filesystem-runtime.nro" >> "$base_out/filesystem-runtime.log" 2>&1 &&
+      test -s "$tmp/filesystem-runtime.nro"; then
+    printf 'filesystem-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/filesystem-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'filesystem-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/filesystem-runtime.log"
+    failed=1
+  fi
+  # Independent executables isolate asynchronous worker failures from VPK parsing.
+  for asset_mode in async vpk bsp; do
+    async_define=0
+    [[ "$asset_mode" != async ]] || async_define=1
+    check="$asset_mode-runtime-package"
+    asset_source="$repo_root/tests/asset_runtime.cpp"
+    [[ "$asset_mode" != bsp ]] || asset_source="$repo_root/tests/bsp_runtime.cpp"
+    if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" "-DMELLIFERA_ASYNC_TEST=$async_define" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+        "$asset_source" -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$asset_mode-runtime.elf" > "$base_out/$check.log" 2>&1 &&
+        elf2nro "$tmp/$asset_mode-runtime.elf" "$tmp/$asset_mode-runtime.nro" >> "$base_out/$check.log" 2>&1 &&
+        test -s "$tmp/$asset_mode-runtime.nro"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    for asset_mode in async vpk bsp; do
+      cp "$tmp/$asset_mode-runtime.nro" "$(dirname "$local_nro")/mellifera-engine-$asset_mode-runtime.nro"
+    done
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Both attempts use the same archives. No unresolved-symbol suppression or fake stubs.
+for check in foundation-smoke full-archive; do
+  if [[ "$check" == foundation-smoke ]]; then
+    inputs=(-Wl,--gc-sections -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a")
+  else
+    inputs=(-Wl,--start-group -Wl,--whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a" -Wl,--no-whole-archive)
+  fi
+  if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/foundation_link.cpp" "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+     "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+     grep -q AArch64 "$base_out/$check.log"; then
+    printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+  else
+    printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+    tail -n 80 "$base_out/$check.log"
+    failed=1
+  fi
+done
+# Build a real runtime probe and package it in the temporary directory.
+# Export only with explicit output path; CI export is limited to private repository runs.
+# The Actions checkout is owned by the host runner, not the container UID.
+# Use the trusted checkout revision provided by Actions rather than re-opening Git.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  revision="${GITHUB_SHA:?missing Actions checkout revision}"
+else
+  revision="$(git -C "$repo_root" rev-parse HEAD)"
+fi
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid checkout revision" >&2; exit 2; }
+cat "$base_out/link-summary.tsv"
+if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections "$repo_root/tests/foundation_runtime.cpp" \
+   -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+   -o "$tmp/foundation-runtime.elf" > "$base_out/foundation-runtime.log" 2>&1 &&
+   elf2nro "$tmp/foundation-runtime.elf" "$tmp/foundation-runtime.nro" >> "$base_out/foundation-runtime.log" 2>&1 &&
+   test -s "$tmp/foundation-runtime.nro"; then
+  printf 'foundation-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    mkdir -p "$(dirname "$local_nro")"
+    cp "$tmp/foundation-runtime.nro" "$local_nro"
+    echo "Test NRO: $local_nro"
+  fi
+else
+  printf 'foundation-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+  tail -n 80 "$base_out/foundation-runtime.log"
+  failed=1
+fi
+cat "$base_out/link-summary.tsv"
+exit "$failed"
+ "$base_out/material-runtime-symbols.txt" &&
+        grep -q ' __fini_array_end
+        grep -q '_GLOBAL__sub_D_' "$base_out/material-runtime-symbols.txt" &&
+        elf2nro "$tmp/material-runtime.elf" "$tmp/material-runtime.nro" >> "$base_out/material-runtime-package.log" 2>&1 &&
+        test -s "$tmp/material-runtime.nro"; then
+      printf 'material-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+      if [[ -n "$local_nro" ]]; then
+        mkdir -p "$(dirname "$local_nro")"
+        cp "$tmp/material-runtime.nro" "$local_nro"
+      fi
+    else
+      printf 'material-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/material-runtime-package.log"
+      failed=1
+    fi
+  else
+    printf 'material-runtime-package\tBLOCKED\n' >> "$base_out/link-summary.tsv"
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Combined physics closure: six physics archives plus all seven validated
+# foundation/math archives. Never suppress unresolved references.
+if [[ "$mode" == physics-combined ]]; then
+  physics_archives=("$tmp/libvphysics.a" "$tmp/libhavana_constraints.a" "$tmp/libivp_compactbuilder.a" "$tmp/libivp_physics.a" "$tmp/libhk_math.a" "$tmp/libhk_base.a")
+  foundation_archives=("$tmp/libmathlib.a" "$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  archives=("${physics_archives[@]}" "${foundation_archives[@]}")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/physics-combined.o" > "$base_out/physics-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/physics-combined.o" > "$base_out/physics-undefined.txt"
+    printf 'physics-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'physics-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/physics-relocatable.log"
+    failed=1
+  fi
+  "${prefix}nm" -g --defined-only -P "${physics_archives[@]}" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/physics-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then echo "No physics exported symbols found" >&2; exit 1; fi
+  echo "Physics strong symbol roots: ${#roots[@]}"
+  for check in physics-smoke physics-export-closure; do
+    if [[ "$check" == physics-smoke ]]; then
+      keep=()
+      inputs=(-Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive "${physics_archives[@]:1}" "${foundation_archives[@]}")
+    else
+      keep=("${roots[@]}")
+      inputs=(-Wl,--whole-archive "${physics_archives[@]}" -Wl,--no-whole-archive "${foundation_archives[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -Wl,-u,g_FileSystem_Stdio "$repo_root/tests/physics_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == physics-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/physics-required-symbols.txt" "$base_out/physics-linked-symbols.txt" > "$base_out/physics-missing-symbols.txt"
+        if [[ -s "$base_out/physics-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          head -n 100 "$base_out/physics-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 "-DXOF_REVISION=\"$revision\"" -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/physics_runtime.cpp" -Wl,--gc-sections -Wl,--start-group -Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive \
+      "${physics_archives[@]:1}" "${foundation_archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/physics-runtime.elf" > "$base_out/physics-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/physics-runtime.elf" "$tmp/physics-runtime.nro" >> "$base_out/physics-runtime-package.log" 2>&1 &&
+      test -s "$tmp/physics-runtime.nro"; then
+    printf 'physics-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/physics-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'physics-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/physics-runtime-package.log"
+    failed=1
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+# Mathlib has independent full-archive and selective link gates against Tier0/1.
+if [[ "$mode" == math-combined ]]; then
+  archives=("$tmp/libmathlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/math-combined.o" > "$base_out/math-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/math-combined.o" > "$base_out/math-undefined.txt"
+    printf 'math-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/math-relocatable.log"
+    failed=1
+  fi
+  # Root every strong exported MathLib definition, rather than disabling
+  # section collection globally (which also retains unrelated Mesa code).
+  # This is a math-library closure gate, not a complete engine link.
+  "${prefix}nm" -g --defined-only -P "$tmp/libmathlib.a" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/math-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then
+    echo "No MathLib exported definitions found" >&2
+    exit 1
+  fi
+  echo "MathLib strong symbol roots: ${#roots[@]}"
+  for check in math-smoke math-export-closure; do
+    if [[ "$check" == math-smoke ]]; then
+      inputs=("${archives[@]}")
+      keep=()
+    else
+      inputs=(-Wl,--whole-archive "$tmp/libmathlib.a" -Wl,--no-whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a")
+      keep=("${roots[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == math-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/math-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/math-required-symbols.txt" "$base_out/math-linked-symbols.txt" > "$base_out/math-missing-symbols.txt"
+        if [[ -s "$base_out/math-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          cat "$base_out/math-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # Preserve the unrestricted no-GC diagnostic separately. It currently pulls
+  # unrelated platform/SDL/Mesa dependencies into the link. Do not call it PASS
+  # on failure; defer this broader gate to full engine integration.
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" "$repo_root/tests/mathlib_link.cpp" \
+      -Wl,--start-group -Wl,--no-gc-sections -Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/math-unpruned.elf" > "$base_out/math-unpruned.log" 2>&1; then
+    printf 'math-unpruned-audit\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'math-unpruned-audit\tFAIL (non-gating full-platform audit)\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-unpruned.log"
+  fi
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -I"$src/public/mathlib" -I"$src/mathlib" "-DXOF_REVISION=\"$revision\"" \
+      "$repo_root/tests/mathlib_runtime.cpp" -Wl,--gc-sections -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+      -o "$tmp/math-runtime.elf" > "$base_out/math-runtime-package.log" 2>&1 &&
+      elf2nro "$tmp/math-runtime.elf" "$tmp/math-runtime.nro" >> "$base_out/math-runtime-package.log" 2>&1 &&
+      test -s "$tmp/math-runtime.nro"; then
+    printf 'math-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/math-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'math-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/math-runtime-package.log"
+    failed=1
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+# Filesystem dependency group: preserve the isolated Tier0/Tier1 regression.
+# Strict whole archive audit is separate from selective executable linkage.
+if [[ "$mode" == filesystem-combined ]]; then
+  archives=("$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  if "${prefix}ld" -r -o "$tmp/filesystem-combined.o" --whole-archive "${archives[@]}" --no-whole-archive > "$base_out/filesystem-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/filesystem-combined.o" > "$base_out/filesystem-undefined.txt"
+    printf 'filesystem-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'filesystem-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/filesystem-relocatable.log"
+    failed=1
+  fi
+  for check in filesystem-smoke filesystem-full-archive; do
+    if [[ "$check" == filesystem-smoke ]]; then
+      inputs=(-Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio "${archives[@]}")
+    else
+      inputs=(-Wl,--whole-archive "${archives[@]}" -Wl,--no-whole-archive)
+    fi
+    if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/filesystem_link.cpp" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+       "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+       grep -q AArch64 "$base_out/$check.log"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  # The runtime probe uses the real stdio filesystem singleton and CVar factory.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    revision="${GITHUB_SHA:?missing Actions checkout revision}"
+  else
+    revision="$(git -C "$repo_root" rev-parse HEAD)"
+  fi
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+      "$repo_root/tests/filesystem_runtime.cpp" -Wl,--start-group "${archives[@]}" \
+      "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/filesystem-runtime.elf" > "$base_out/filesystem-runtime.log" 2>&1 &&
+      elf2nro "$tmp/filesystem-runtime.elf" "$tmp/filesystem-runtime.nro" >> "$base_out/filesystem-runtime.log" 2>&1 &&
+      test -s "$tmp/filesystem-runtime.nro"; then
+    printf 'filesystem-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+    if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+      mkdir -p "$(dirname "$local_nro")"
+      cp "$tmp/filesystem-runtime.nro" "$local_nro"
+    fi
+  else
+    printf 'filesystem-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+    tail -n 100 "$base_out/filesystem-runtime.log"
+    failed=1
+  fi
+  # Independent executables isolate asynchronous worker failures from VPK parsing.
+  for asset_mode in async vpk bsp; do
+    async_define=0
+    [[ "$asset_mode" != async ]] || async_define=1
+    check="$asset_mode-runtime-package"
+    asset_source="$repo_root/tests/asset_runtime.cpp"
+    [[ "$asset_mode" != bsp ]] || asset_source="$repo_root/tests/bsp_runtime.cpp"
+    if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" "-DMELLIFERA_ASYNC_TEST=$async_define" -Wl,--gc-sections -Wl,-u,g_FileSystem_Stdio \
+        "$asset_source" -Wl,--start-group "${archives[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$asset_mode-runtime.elf" > "$base_out/$check.log" 2>&1 &&
+        elf2nro "$tmp/$asset_mode-runtime.elf" "$tmp/$asset_mode-runtime.nro" >> "$base_out/$check.log" 2>&1 &&
+        test -s "$tmp/$asset_mode-runtime.nro"; then
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 100 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    for asset_mode in async vpk bsp; do
+      cp "$tmp/$asset_mode-runtime.nro" "$(dirname "$local_nro")/mellifera-engine-$asset_mode-runtime.nro"
+    done
+  fi
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
+fi
+
+# Both attempts use the same archives. No unresolved-symbol suppression or fake stubs.
+for check in foundation-smoke full-archive; do
+  if [[ "$check" == foundation-smoke ]]; then
+    inputs=(-Wl,--gc-sections -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a")
+  else
+    inputs=(-Wl,--start-group -Wl,--whole-archive "$tmp/libtier1.a" "$tmp/libtier0.a" -Wl,--no-whole-archive)
+  fi
+  if "${prefix}g++" "${linkflags[@]}" "$repo_root/tests/foundation_link.cpp" "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+     "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" &&
+     grep -q AArch64 "$base_out/$check.log"; then
+    printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+  else
+    printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+    tail -n 80 "$base_out/$check.log"
+    failed=1
+  fi
+done
+# Build a real runtime probe and package it in the temporary directory.
+# Export only with explicit output path; CI export is limited to private repository runs.
+# The Actions checkout is owned by the host runner, not the container UID.
+# Use the trusted checkout revision provided by Actions rather than re-opening Git.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  revision="${GITHUB_SHA:?missing Actions checkout revision}"
+else
+  revision="$(git -C "$repo_root" rev-parse HEAD)"
+fi
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid checkout revision" >&2; exit 2; }
+cat "$base_out/link-summary.tsv"
+if "${prefix}g++" "${linkflags[@]}" "-DXOF_REVISION=\"$revision\"" -Wl,--gc-sections "$repo_root/tests/foundation_runtime.cpp" \
+   -Wl,--start-group "$tmp/libtier1.a" "$tmp/libtier0.a" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+   -o "$tmp/foundation-runtime.elf" > "$base_out/foundation-runtime.log" 2>&1 &&
+   elf2nro "$tmp/foundation-runtime.elf" "$tmp/foundation-runtime.nro" >> "$base_out/foundation-runtime.log" 2>&1 &&
+   test -s "$tmp/foundation-runtime.nro"; then
+  printf 'foundation-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"
+  if [[ -n "$local_nro" && "$failed" == 0 ]]; then
+    mkdir -p "$(dirname "$local_nro")"
+    cp "$tmp/foundation-runtime.nro" "$local_nro"
+    echo "Test NRO: $local_nro"
+  fi
+else
+  printf 'foundation-runtime-package\tFAIL\n' >> "$base_out/link-summary.tsv"
+  tail -n 80 "$base_out/foundation-runtime.log"
+  failed=1
+fi
+cat "$base_out/link-summary.tsv"
+exit "$failed"
+ "$base_out/material-runtime-symbols.txt" &&
+        grep -q '_GLOBAL__sub_D_' "$base_out/material-runtime-symbols.txt" &&
         elf2nro "$tmp/material-runtime.elf" "$tmp/material-runtime.nro" >> "$base_out/material-runtime-package.log" 2>&1 &&
         test -s "$tmp/material-runtime.nro"; then
       printf 'material-runtime-package\tPASS\n' >> "$base_out/link-summary.tsv"

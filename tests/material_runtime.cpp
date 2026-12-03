@@ -19,6 +19,7 @@ void* MelliferaEmptyShaderFactory(const char*, int*);
 void* ShaderFactory(const char*, int*);
 extern "C" bool mellifera_exit_arm(const char*);
 extern "C" void mellifera_exit_marker(const char*);
+extern "C" void mellifera_exit_begin();
 #ifndef XOF_REVISION
 #define XOF_REVISION "unknown"
 #endif
@@ -137,6 +138,6 @@ int main(){
     mellifera_exit_marker("Before consoleExit");
     consoleExit(nullptr);
     mellifera_exit_marker("After consoleExit");
-    mellifera_exit_marker("Returning from main");
+    mellifera_exit_begin();
     return failures||!tracing?1:0;
 }
