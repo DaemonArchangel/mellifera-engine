@@ -39,3 +39,5 @@ After successful math-combined CI, download mellifera-engine-math-runtime. Extra
 ## Physics compilation diagnostics
 
 The physics workflow uses pinned engine and IVP submodule revisions and six independent Waf-derived compile targets: hk_base, hk_math, havana_constraints, ivp_compactbuilder, ivp_physics, vphysics. Logs include literal manifests, compiler flags, per-file results, archive membership and unresolved symbols. No physics NRO yet; archive compilation does not prove linkage or runtime. Existing runtime NRO uploads are unchanged.
+
+The physics-combined matrix job builds the six physics archives together with the seven foundation/math archives, performs strict relocatable linkage and executable factory/export-closure checks. It does not yet produce a hardware NRO. Review link-summary.tsv and per-target diagnostics on failure.

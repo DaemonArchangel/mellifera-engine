@@ -3,8 +3,8 @@
 set -euo pipefail
 src="$(realpath "${1:?upstream checkout required}")"
 out="$(realpath -m "${2:?diagnostic directory required}")"
-mode="${3:?tier0, tier1, combined, filesystem-combined or math-combined required}"
-case "$mode" in tier0|tier1|combined|filesystem-combined|math-combined) ;; *) exit 2;; esac
+mode="${3:?tier0, tier1, combined, filesystem-combined, math-combined or physics-combined required}"
+case "$mode" in tier0|tier1|combined|filesystem-combined|math-combined|physics-combined) ;; *) exit 2;; esac
 base_out="$out"
 local_nro=""
 if [[ $# -gt 3 ]]; then
@@ -19,7 +19,14 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 test "$(git -C "$src" rev-parse HEAD)" = 9f9a2053b7a449ec8389c3eeaad693aa113396ec
 git -C "$src" diff --quiet && git -C "$src" diff --cached --quiet || { echo "Use a fresh disposable upstream checkout" >&2; exit 2; }
 mkdir -p "$out"
+if [[ "$mode" == physics-combined ]]; then
+  test "$(git -C "$src/ivp" rev-parse HEAD)" = 47533475e01cbff05fbc3bbe8b4edc485f292cea
+  git -C "$src/ivp" diff --quiet && git -C "$src/ivp" diff --cached --quiet || { echo "Use a fresh disposable IVP checkout" >&2; exit 2; }
+fi
 python3 "$repo_root/tools/apply-horizon-tier1.py" "$src" > "$out/overlay.txt"
+if [[ "$mode" == physics-combined ]]; then
+  python3 "$repo_root/tools/apply-horizon-physics.py" "$src" > "$out/physics-overlay.txt"
+fi
 : "${DEVKITPRO:?DEVKITPRO not set}"
 prefix="$DEVKITPRO/devkitA64/bin/aarch64-none-elf-"
 tmp="$(mktemp -d)"
@@ -58,7 +65,7 @@ while IFS= read -r file; do
   [[ -n "$file" ]] || continue
   # In a single executable the shared allocator shim must have exactly one owner.
   # Independent manifests still compile every original entry.
-  if [[ "$mode" == filesystem-combined && "$tier" == vstdlib && "$file" == ../public/tier0/memoverride.cpp ]]; then
+  if [[ ( "$mode" == filesystem-combined || "$mode" == physics-combined ) && "$tier" == vstdlib && "$file" == ../public/tier0/memoverride.cpp ]]; then
     printf '%s\tSHARED (filesystem owner)\n' "$file" >> "$out/summary.tsv"
     continue
   fi
@@ -114,7 +121,7 @@ cat "$out/summary.tsv"
 exit "$failed"
 )
 
-if [[ "$mode" != combined && "$mode" != filesystem-combined && "$mode" != math-combined ]]; then
+if [[ "$mode" != combined && "$mode" != filesystem-combined && "$mode" != math-combined && "$mode" != physics-combined ]]; then
   compile_tier "$mode" "$base_out"
   exit $?
 fi
@@ -122,13 +129,19 @@ fi
 failed=0
 compile_tier tier0 "$base_out/tier0" || failed=1
 compile_tier tier1 "$base_out/tier1" || failed=1
-if [[ "$mode" == filesystem-combined ]]; then
+if [[ "$mode" == filesystem-combined || "$mode" == physics-combined ]]; then
   for lib in vpklib tier2 vstdlib filesystem; do
     compile_tier "$lib" "$base_out/$lib" || failed=1
   done
 fi
-if [[ "$mode" == math-combined ]]; then
+if [[ "$mode" == math-combined || "$mode" == physics-combined ]]; then
   compile_tier mathlib "$base_out/mathlib" || failed=1
+fi
+if [[ "$mode" == physics-combined ]]; then
+  source "$repo_root/tools/compile-physics-target.sh"
+  for lib in hk_base hk_math havana_constraints ivp_compactbuilder ivp_physics vphysics; do
+    compile_physics_target "$lib" "$base_out/$lib" "$tmp" filesystem || failed=1
+  done
 fi
 printf 'check\tresult\n' > "$base_out/link-summary.tsv"
 if (( failed )); then
@@ -157,6 +170,59 @@ sdl=(-lSDL2)
 if command -v pkg-config >/dev/null &&
    PKG_CONFIG_LIBDIR="$DEVKITPRO/portlibs/switch/lib/pkgconfig" pkg-config --exists sdl2; then
   read -r -a sdl <<< "$(PKG_CONFIG_LIBDIR="$DEVKITPRO/portlibs/switch/lib/pkgconfig" pkg-config --static --libs sdl2)"
+fi
+# Combined physics closure: six physics archives plus all seven validated
+# foundation/math archives. Never suppress unresolved references.
+if [[ "$mode" == physics-combined ]]; then
+  physics_archives=("$tmp/libvphysics.a" "$tmp/libhavana_constraints.a" "$tmp/libivp_compactbuilder.a" "$tmp/libivp_physics.a" "$tmp/libhk_math.a" "$tmp/libhk_base.a")
+  foundation_archives=("$tmp/libmathlib.a" "$tmp/libfilesystem.a" "$tmp/libvpklib.a" "$tmp/libtier2.a" "$tmp/libvstdlib.a" "$tmp/libtier1.a" "$tmp/libtier0.a")
+  archives=("${physics_archives[@]}" "${foundation_archives[@]}")
+  if "${prefix}ld" -r --whole-archive "${archives[@]}" --no-whole-archive -o "$tmp/physics-combined.o" > "$base_out/physics-relocatable.log" 2>&1; then
+    "${prefix}nm" -u -C "$tmp/physics-combined.o" > "$base_out/physics-undefined.txt"
+    printf 'physics-relocatable\tPASS\n' >> "$base_out/link-summary.tsv"
+  else
+    printf 'physics-relocatable\tFAIL\n' >> "$base_out/link-summary.tsv"
+    cat "$base_out/physics-relocatable.log"
+    failed=1
+  fi
+  "${prefix}nm" -g --defined-only -P "${physics_archives[@]}" |
+    awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-required-symbols.txt"
+  roots=()
+  while IFS= read -r symbol; do roots+=("-Wl,--undefined=$symbol"); done < "$base_out/physics-required-symbols.txt"
+  if (( ${#roots[@]} == 0 )); then echo "No physics exported symbols found" >&2; exit 1; fi
+  echo "Physics strong symbol roots: ${#roots[@]}"
+  for check in physics-smoke physics-export-closure; do
+    if [[ "$check" == physics-smoke ]]; then
+      keep=()
+      inputs=(-Wl,--whole-archive "$tmp/libvphysics.a" -Wl,--no-whole-archive "${physics_archives[@]:1}" "${foundation_archives[@]}")
+    else
+      keep=("${roots[@]}")
+      inputs=(-Wl,--whole-archive "${physics_archives[@]}" -Wl,--no-whole-archive "${foundation_archives[@]}")
+    fi
+    if "${prefix}g++" "${linkflags[@]}" -DMATHLIB_LIB=1 -Wl,-u,g_FileSystem_Stdio "$repo_root/tests/physics_link.cpp" \
+        -Wl,--gc-sections "${keep[@]}" -Wl,--start-group "${inputs[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
+        -o "$tmp/$check.elf" > "$base_out/$check.log" 2>&1 &&
+        "${prefix}readelf" -h "$tmp/$check.elf" >> "$base_out/$check.log" && grep -q AArch64 "$base_out/$check.log"; then
+      if [[ "$check" == physics-export-closure ]]; then
+        "${prefix}nm" -g --defined-only -P "$tmp/$check.elf" |
+          awk '$2 ~ /^[TDBRSG]$/ {print $1}' | LC_ALL=C sort -u > "$base_out/physics-linked-symbols.txt"
+        LC_ALL=C comm -23 "$base_out/physics-required-symbols.txt" "$base_out/physics-linked-symbols.txt" > "$base_out/physics-missing-symbols.txt"
+        if [[ -s "$base_out/physics-missing-symbols.txt" ]]; then
+          printf '%s\tFAIL (missing exported definitions)\n' "$check" >> "$base_out/link-summary.tsv"
+          head -n 100 "$base_out/physics-missing-symbols.txt"
+          failed=1
+          continue
+        fi
+      fi
+      printf '%s\tPASS\n' "$check" >> "$base_out/link-summary.tsv"
+    else
+      printf '%s\tFAIL\n' "$check" >> "$base_out/link-summary.tsv"
+      tail -n 120 "$base_out/$check.log"
+      failed=1
+    fi
+  done
+  cat "$base_out/link-summary.tsv"
+  exit "$failed"
 fi
 # Mathlib has independent full-archive and selective link gates against Tier0/1.
 if [[ "$mode" == math-combined ]]; then

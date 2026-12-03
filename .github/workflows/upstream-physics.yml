@@ -2,7 +2,7 @@ name: Mellifera Engine physics compilation diagnostics
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/upstream-physics.yml', 'tools/physics-waf-manifest.py', 'tools/upstream-physics-coverage.sh', 'tools/apply-horizon-tier1.py', 'tools/apply-horizon-physics.py', 'platform/**']
+    paths: ['.github/workflows/upstream-physics.yml', 'tools/physics-waf-manifest.py', 'tools/upstream-physics-coverage.sh', 'tools/compile-physics-target.sh', 'tools/upstream-tier-coverage.sh', 'tools/manifests/**', 'tests/physics_link.cpp', 'tools/apply-horizon-tier1.py', 'tools/apply-horizon-physics.py', 'platform/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,11 +11,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [hk_base, hk_math, havana_constraints, ivp_compactbuilder, ivp_physics, vphysics]
+        target: [hk_base, hk_math, havana_constraints, ivp_compactbuilder, ivp_physics, vphysics, physics-combined]
     runs-on: ubuntu-latest
     container: devkitpro/devkita64:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Ensure SDL2 for combined foundation
+        if: matrix.target == 'physics-combined'
+        run: |
+          if [ ! -f "$DEVKITPRO/portlibs/switch/include/SDL2/SDL.h" ]; then
+            dkp-pacman -Syu --noconfirm --needed switch-sdl2
+          fi
       - name: Prepare pinned engine and physics checkouts
         shell: bash
         run: |
@@ -31,7 +37,12 @@ jobs:
           test "$(git -C "$upstream/ivp" rev-parse HEAD)" = 47533475e01cbff05fbc3bbe8b4edc485f292cea
       - name: Compile physics source manifest
         shell: bash
-        run: bash tools/upstream-physics-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/physics-diagnostics" "${{ matrix.target }}"
+        run: |
+          if [[ "${{ matrix.target }}" == physics-combined ]]; then
+            bash tools/upstream-tier-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/physics-diagnostics" physics-combined
+          else
+            bash tools/upstream-physics-coverage.sh /tmp/mellifera-engine-upstream "$GITHUB_WORKSPACE/physics-diagnostics" "${{ matrix.target }}"
+          fi
       - name: Upload diagnostic logs
         if: always()
         uses: actions/upload-artifact@v4
