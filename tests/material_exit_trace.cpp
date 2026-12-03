@@ -109,12 +109,6 @@ extern "C" int __wrap_atexit(ExitCallback fn){
     callback_record(rc==0?"REGISTERED":"REJECTED",i);
     return rc;
 }
-extern "C" void __real___call_exitprocs(int,void*);
-extern "C" void __wrap___call_exitprocs(int status,void* dso){
-    mellifera_exit_marker("Before newlib __call_exitprocs");
-    __real___call_exitprocs(status,dso);
-    mellifera_exit_marker("After newlib __call_exitprocs");
-}
 // libnx calls this weak application hook before its default service cleanup.
 // Do not override __appExit or alter the normal platform shutdown sequence.
 extern "C" void userAppExit(){

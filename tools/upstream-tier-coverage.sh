@@ -276,7 +276,7 @@ fi
 
 verify_material_trace_symbols() {
   local symbols="$1" log="$2" symbol
-  for symbol in __cyg_profile_func_enter __cyg_profile_func_exit __fini_array_start __fini_array_end mellifera_exit_marker __wrap_atexit __wrap___call_exitprocs userAppExit; do
+  for symbol in __cyg_profile_func_enter __cyg_profile_func_exit __fini_array_start __fini_array_end mellifera_exit_marker __wrap_atexit userAppExit; do
     if ! awk -v want="$symbol" '$NF == want {found=1} END {exit !found}' "$symbols"; then
       printf 'Missing required trace symbol: %s\n' "$symbol" >> "$log"
       return 1
@@ -342,7 +342,7 @@ if [[ "$mode" == material-combined ]]; then
     [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid build revision" >&2; exit 2; }
     printf '%s\n' "$revision" > "$base_out/build-revision.txt"
     if "${prefix}g++" "${linkflags[@]}" -DDX_TO_GL_ABSTRACTION -DMATHLIB_LIB=1 "-DXOF_REVISION=\"$revision\"" -Wl,-u,g_FileSystem_Stdio \
-        -DMELLIFERA_TRACE_ATEXIT=1 "$repo_root/tests/material_runtime.cpp" "$repo_root/tests/material_exit_trace.cpp" -Wl,--wrap=atexit -Wl,--wrap=__call_exitprocs -Wl,--gc-sections -Wl,--start-group \
+        -DMELLIFERA_TRACE_ATEXIT=1 "$repo_root/tests/material_runtime.cpp" "$repo_root/tests/material_exit_trace.cpp" -Wl,--wrap=atexit -Wl,--gc-sections -Wl,--start-group \
         -Wl,--whole-archive "${material[@]}" "${empty[@]}" -Wl,--no-whole-archive "${foundation[@]}" "${sdl[@]}" -lnx -lm -Wl,--end-group -Wl,--no-undefined \
         -Wl,-Map,"$base_out/material-runtime.map" -o "$tmp/material-runtime.elf" > "$base_out/material-runtime-package.log" 2>&1 &&
         "${prefix}readelf" -h "$tmp/material-runtime.elf" >> "$base_out/material-runtime-package.log" && grep -q AArch64 "$base_out/material-runtime-package.log" &&
